@@ -19,8 +19,8 @@
     </div>
 
     <div class='team-hub-actions'>
-      {% include 'create-new.html' with {'entityType': 'experiments'} %}
-      {% include 'create-new.html' with {'entityType': 'items'} %}
+      {% include 'create-new.html' with {'entityType': 'experiments', 'label': 'Create experiment'|trans, 'icon': 'fas fa-flask'} %}
+      {% include 'create-new.html' with {'entityType': 'items', 'label': 'Create resource'|trans, 'icon': 'fas fa-cubes-stacked'} %}
       {% if App.Users.isAdmin %}
         <a href='admin.php' class='btn btn-secondary'>
           <i class='fas fa-tools fa-fw mr-1' aria-hidden='true'></i>{{ 'Admin panel'|trans }}

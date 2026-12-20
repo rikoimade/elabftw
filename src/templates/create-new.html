@@ -1,4 +1,4 @@
 {# RIGHT MENU: CREATE NEW BUTTON #}
 {% if not App.isAnonymous() %}
-<button type='button' data-action='toggle-create-modal' data-type='{{ entityType|default('') }}' class='btn btn-primary'>{{ 'Create'|trans }}</button>
+<button type='button' data-action='toggle-create-modal' data-type='{{ entityType|default('') }}' class='btn {{ btnClass|default('btn-primary') }}'>{% if icon is defined and icon %}<i class='{{ icon }} fa-fw mr-1' aria-hidden='true'></i>{% endif %}{{ label|default('Create'|trans) }}</button>
 {% endif %}
