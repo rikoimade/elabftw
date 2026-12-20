@@ -95,11 +95,262 @@
 }
 
 .graph-canvas {
-  background: var(--white);
+  background-color: var(--white);
+  background-image: radial-gradient(var(--firstlevel) 1px, transparent 1px);
+  background-size: 20px 20px;
   flex: 1;
   height: 100%;
   min-height: 320px;
   width: 100%;
+}
+
+.relation-graph-shell.is-wire-mode .graph-canvas {
+  cursor: crosshair;
+}
+
+.graph-mode-segmented {
+  background: var(--white);
+  border: 1px solid var(--firstlevel);
+  border-radius: 6px;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+}
+
+.graph-mode-btn {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--medium);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 0.82rem;
+  font-weight: 600;
+  gap: 5px;
+  padding: 4px 8px;
+
+  &:hover {
+    background: var(--superlight);
+    color: var(--strongest);
+  }
+
+  &.is-active {
+    background: var(--primary);
+    color: var(--primary-fg);
+  }
+}
+
+.graph-add-node-wrap {
+  position: relative;
+}
+
+.graph-add-popover {
+  background: var(--white);
+  border: 1px solid var(--firstlevel);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  left: 0;
+  padding: 8px;
+  position: absolute;
+  top: calc(100% + 6px);
+  width: 300px;
+  z-index: 20;
+}
+
+.graph-add-results {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.graph-add-hint {
+  color: var(--medium);
+  font-size: 0.8rem;
+  padding: 6px;
+}
+
+.graph-add-item {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: var(--mediumstrong);
+  cursor: pointer;
+  display: flex;
+  font-size: 0.84rem;
+  gap: 7px;
+  padding: 6px 8px;
+  text-align: left;
+  width: 100%;
+
+  &:hover {
+    background: var(--highlighted);
+    color: var(--strongest);
+  }
+}
+
+.graph-add-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-batch-bar {
+  align-items: center;
+  background: var(--highlighted);
+  border-bottom: 1px solid var(--firstlevel);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 7px 12px;
+}
+
+.graph-batch-group {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.graph-batch-pill {
+  align-items: center;
+  background: var(--white);
+  border: 1px solid var(--firstlevel);
+  border-radius: 999px;
+  color: var(--mediumstrong);
+  display: inline-flex;
+  font-size: 0.82rem;
+  gap: 5px;
+  padding: 3px 10px;
+
+  &.is-source {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+
+  &.is-target {
+    border-color: var(--green);
+    color: var(--green);
+  }
+}
+
+.graph-batch-arrow {
+  color: var(--medium);
+}
+
+.graph-cardinality-badge {
+  background: var(--white);
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  color: var(--primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 2px 8px;
+}
+
+.graph-wire-banner {
+  align-items: center;
+  background: color-mix(in srgb, var(--primary) 12%, var(--white));
+  border-bottom: 1px solid var(--firstlevel);
+  color: var(--strongest);
+  display: flex;
+  font-size: 0.82rem;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.graph-wire-overlay {
+  height: 100%;
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+  width: 100%;
+  z-index: 3;
+}
+
+.graph-wire-path {
+  fill: transparent;
+  stroke: var(--primary);
+  stroke-dasharray: 6 4;
+  stroke-linecap: round;
+  stroke-width: 2.5;
+
+  &.is-snapped {
+    stroke: var(--green);
+    stroke-dasharray: none;
+    stroke-width: 3;
+  }
+}
+
+.graph-wire-head {
+  fill: var(--primary);
+
+  &.is-snapped {
+    fill: var(--green);
+  }
+}
+
+.graph-edge-bar {
+  align-items: center;
+  background: var(--white);
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  bottom: 14px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  left: 50%;
+  max-width: calc(100% - 28px);
+  padding: 8px 12px;
+  position: absolute;
+  transform: translateX(-50%);
+  z-index: 6;
+}
+
+.graph-edge-bar-label {
+  color: var(--strongest);
+  font-size: 0.86rem;
+}
+
+.graph-edge-bar-actions {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.graph-link-row {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+}
+
+.graph-unlink-btn {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--medium);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 26px;
+  height: 26px;
+  justify-content: center;
+  padding: 0;
+
+  &:hover {
+    background: var(--superlight);
+    color: var(--dangerred);
+  }
 }
 
 .graph-overlay {

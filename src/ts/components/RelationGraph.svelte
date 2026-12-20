@@ -8,15 +8,24 @@
    */
   import cytoscape from 'cytoscape';
   import type { Core, ElementDefinition, LayoutOptions } from 'cytoscape';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { ApiC } from '../api';
   import i18next from '../i18n';
   import { Model } from '../interfaces';
   import type { FolderItem } from '../interfaces';
+  import { notify } from '../notify';
   import type { GraphEdge, GraphFolder, GraphNode, GraphResponse } from '../graph';
   import GraphInspector from './GraphInspector.svelte';
 
   type LayoutMode = 'cose' | 'breadthfirst' | 'concentric' | 'circle' | 'grid';
+  type CanvasToolMode = 'select' | 'wire';
+
+  interface ActiveWireDrag {
+    sourceUids: string[];
+    cursorX: number;
+    cursorY: number;
+    hoverTargetUid: string | null;
+  }
 
   let {
     mode = 'global',
@@ -39,6 +48,7 @@
   const t = (key: string, defaultValue: string, opts?: Record<string, unknown>): string =>
     i18next.t(key, { defaultValue, ...opts });
 
+  let stageEl = $state<HTMLDivElement | null>(null);
   let canvasEl = $state<HTMLDivElement | null>(null);
   let cy: Core | null = null;
 
@@ -46,7 +56,7 @@
   let scope = $state<string>('2');
   let showExperiments = $state<boolean>(true);
   let showItems = $state<boolean>(true);
-  let selectedFolder = $state<string>(initialFolder);
+  let selectedFolder = $state<string>(untrack(() => initialFolder));
   let includeOrphans = $state<boolean>(false);
   let includeProvenance = $state<boolean>(false);
   let groupByFolder = $state<boolean>(false);
@@ -54,9 +64,9 @@
   let searchTerm = $state<string>('');
 
   // Local focus state (also used in global page when clicking "Focus neighborhood")
-  let centerType = $state<string>(initialCenterType);
-  let centerId = $state<number>(initialCenterId);
-  let depth = $state<number>(initialDepth);
+  let centerType = $state<string>(untrack(() => initialCenterType));
+  let centerId = $state<number>(untrack(() => initialCenterId));
+  let depth = $state<number>(untrack(() => initialDepth));
 
   // Loaded data
   let nodes = $state<GraphNode[]>([]);
@@ -65,11 +75,50 @@
   let truncated = $state<boolean>(false);
   let centerUid = $state<string | null>(null);
   let selectedNode = $state<GraphNode | null>(null);
+  let selectedEdge = $state<GraphEdge | null>(null);
+  let selectedNodeUids = $state<string[]>([]);
   let isLoading = $state<boolean>(false);
   let errorMessage = $state<string>('');
   let requestSeq = 0;
 
+  // Interactive wire-canvas state
+  let toolMode = $state<CanvasToolMode>('select');
+  let wireBidirectional = $state<boolean>(false);
+  let activeWireDrag = $state<ActiveWireDrag | null>(null);
+  let isMutatingLinks = $state<boolean>(false);
+
+  // Batch wire composer (1-to-N, N-to-1, N-to-M)
+  let showBatchBar = $state<boolean>(false);
+  let batchSourceUids = $state<string[]>([]);
+  let batchTargetUids = $state<string[]>([]);
+
+  // "+ Add entry" popover state
+  let showAddNodePopover = $state<boolean>(false);
+  let addNodeQuery = $state<string>('');
+  let addNodeResults = $state<GraphNode[]>([]);
+  let isSearchingAddNode = $state<boolean>(false);
+  let addNodeTimer: number | undefined;
+
   const isLocalMode = $derived(mode === 'local' || (centerType !== '' && centerId > 0));
+  const canEditCanvas = $derived(!isAnon);
+
+  const nodesByUid = $derived.by(() => {
+    const map = new Map<string, GraphNode>();
+    for (const item of nodes) {
+      map.set(item.uid, item);
+    }
+    return map;
+  });
+
+  const existingEdgeKeys = $derived.by(() => {
+    const set = new Set<string>();
+    for (const edge of edges) {
+      if (edge.relation !== 'provenance') {
+        set.add(`${edge.source}->${edge.target}`);
+      }
+    }
+    return set;
+  });
 
   const fullGraphUrl = $derived.by(() => {
     if (centerType && centerId > 0) {
@@ -77,6 +126,74 @@
     }
     return '/graph.php';
   });
+
+  const batchPreview = $derived.by(() => {
+    const pairs = computeLinkPairs(batchSourceUids, batchTargetUids, wireBidirectional);
+    const sCount = batchSourceUids.length;
+    const tCount = batchTargetUids.length;
+    let cardinality = '';
+    if (sCount === 1 && tCount === 1) cardinality = '1 → 1';
+    else if (sCount === 1 && tCount > 1) cardinality = `1 → ${tCount}`;
+    else if (sCount > 1 && tCount === 1) cardinality = `${sCount} → 1`;
+    else if (sCount > 1 && tCount > 1) cardinality = `${sCount} → ${tCount}`;
+    if (cardinality && wireBidirectional) {
+      cardinality = cardinality.replace('→', '↔');
+    }
+    return {
+      newCount: pairs.creatable.length,
+      readonlySkipped: pairs.readonlySkipped,
+      cardinality,
+    };
+  });
+
+  // Live SVG Bezier wires during drag (supports 1->1, 1->N, N->1, N->M previews)
+  const previewWirePaths = $derived.by((): Array<{ key: string; d: string; x2: number; y2: number; snapped: boolean }> => {
+    if (!activeWireDrag || !cy) return [];
+    const { sourceUids, cursorX, cursorY, hoverTargetUid } = activeWireDrag;
+    const targetUids = hoverTargetUid ? resolveDropTargets(sourceUids, hoverTargetUid) : [];
+    const paths: Array<{ key: string; d: string; x2: number; y2: number; snapped: boolean }> = [];
+
+    for (const srcUid of sourceUids) {
+      const srcEl = cy.getElementById(srcUid);
+      if (!srcEl || srcEl.empty()) continue;
+      const p1 = srcEl.renderedPosition();
+
+      if (targetUids.length > 0) {
+        for (const tgtUid of targetUids) {
+          if (tgtUid === srcUid) continue;
+          const tgtEl = cy.getElementById(tgtUid);
+          if (!tgtEl || tgtEl.empty()) continue;
+          const p2 = tgtEl.renderedPosition();
+          paths.push({
+            key: `${srcUid}->${tgtUid}`,
+            d: buildBezierPath(p1.x, p1.y, p2.x, p2.y),
+            x2: p2.x,
+            y2: p2.y,
+            snapped: true,
+          });
+        }
+      } else {
+        paths.push({
+          key: `${srcUid}->cursor`,
+          d: buildBezierPath(p1.x, p1.y, cursorX, cursorY),
+          x2: cursorX,
+          y2: cursorY,
+          snapped: false,
+        });
+      }
+    }
+
+    return paths;
+  });
+
+  function buildBezierPath(x1: number, y1: number, x2: number, y2: number): string {
+    const dx = Math.abs(x2 - x1);
+    const dy = Math.abs(y2 - y1);
+    const offset = Math.max(36, Math.min(140, Math.hypot(dx, dy) * 0.35));
+    const cx1 = x1 + (x2 >= x1 ? offset : -offset);
+    const cx2 = x2 - (x2 >= x1 ? offset : -offset);
+    return `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`;
+  }
 
   function readCssVar(name: string, fallback: string): string {
     const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -87,6 +204,120 @@
     const trimmed = text.trim();
     if (trimmed.length <= maxLen) return trimmed;
     return `${trimmed.slice(0, maxLen - 1)}…`;
+  }
+
+  function relationForPair(src: GraphNode, tgt: GraphNode): { table: GraphEdge['relation']; prefix: string; subModel: string } {
+    if (src.type === 'experiments' && tgt.type === 'experiments') {
+      return { table: 'experiments2experiments', prefix: 'e2e', subModel: 'experiments_links' };
+    }
+    if (src.type === 'experiments' && tgt.type === 'items') {
+      return { table: 'experiments2items', prefix: 'e2i', subModel: 'items_links' };
+    }
+    if (src.type === 'items' && tgt.type === 'experiments') {
+      return { table: 'items2experiments', prefix: 'i2e', subModel: 'experiments_links' };
+    }
+    return { table: 'items2items', prefix: 'i2i', subModel: 'items_links' };
+  }
+
+  function computeLinkPairs(
+    sourceUids: string[],
+    targetUids: string[],
+    bidirectional: boolean,
+  ): { creatable: Array<{ src: GraphNode; tgt: GraphNode }>; readonlySkipped: number } {
+    const creatable: Array<{ src: GraphNode; tgt: GraphNode }> = [];
+    const queued = new Set<string>();
+    let readonlySkipped = 0;
+
+    const consider = (srcUid: string, tgtUid: string): void => {
+      if (srcUid === tgtUid) return;
+      const key = `${srcUid}->${tgtUid}`;
+      if (existingEdgeKeys.has(key) || queued.has(key)) return;
+      const src = nodesByUid.get(srcUid);
+      const tgt = nodesByUid.get(tgtUid);
+      if (!src || !tgt) return;
+      if (!src.has_write_access) {
+        readonlySkipped += 1;
+        return;
+      }
+      queued.add(key);
+      creatable.push({ src, tgt });
+    };
+
+    for (const sUid of sourceUids) {
+      for (const tUid of targetUids) {
+        consider(sUid, tUid);
+        if (bidirectional) {
+          consider(tUid, sUid);
+        }
+      }
+    }
+
+    return { creatable, readonlySkipped };
+  }
+
+  function resolveDropTargets(sourceUids: string[], hoverTargetUid: string): string[] {
+    if (batchTargetUids.length > 1 && batchTargetUids.includes(hoverTargetUid)) {
+      return batchTargetUids.filter(uid => !sourceUids.includes(uid));
+    }
+    if (
+      selectedNodeUids.length > 1
+      && selectedNodeUids.includes(hoverTargetUid)
+      && !sourceUids.includes(hoverTargetUid)
+    ) {
+      return selectedNodeUids.filter(uid => !sourceUids.includes(uid));
+    }
+    return [hoverTargetUid];
+  }
+
+  function syncBatchNodeClasses(): void {
+    if (!cy) return;
+    cy.nodes().removeClass('is-batch-source is-batch-target');
+    for (const uid of batchSourceUids) {
+      cy.getElementById(uid).addClass('is-batch-source');
+    }
+    for (const uid of batchTargetUids) {
+      cy.getElementById(uid).addClass('is-batch-target');
+    }
+  }
+
+  function setToolMode(next: CanvasToolMode): void {
+    if (next === 'wire' && !canEditCanvas) return;
+    toolMode = next;
+    activeWireDrag = null;
+    if (cy) {
+      cy.autoungrabify(next === 'wire');
+      cy.nodes().removeClass('is-wire-source is-wire-target');
+    }
+    if (next === 'wire' && !isLocalMode && nodes.length === 0 && !includeOrphans) {
+      includeOrphans = true;
+      void fetchGraph();
+    }
+  }
+
+  function buildNodeElement(node: GraphNode, includedFolderIds: Set<number>): ElementDefinition {
+    const parentKey = groupByFolder && node.folder_id !== null && includedFolderIds.has(node.folder_id)
+      ? `folder:${node.folder_id}`
+      : undefined;
+    const defaultColor = node.type === 'items' ? '#16a085' : '#0c58ab';
+    const color = node.category_color ? `#${node.category_color}` : defaultColor;
+    const classes = [
+      node.type === 'items' ? 'node-resource' : 'node-experiment',
+      ...(centerUid === node.uid ? ['node-center'] : []),
+      ...(node.has_write_access ? ['node-writable'] : ['node-readonly']),
+    ].join(' ');
+
+    return {
+      data: {
+        id: node.uid,
+        label: truncateLabel(node.title || t('entity-default-title', 'Untitled')),
+        fullTitle: node.title,
+        nodeType: node.type,
+        color,
+        url: node.url,
+        ...(parentKey ? { parent: parentKey } : {}),
+      },
+      classes,
+    };
   }
 
   function buildElements(): ElementDefinition[] {
@@ -115,28 +346,7 @@
     }
 
     for (const node of nodes) {
-      const parentKey = groupByFolder && node.folder_id !== null && includedFolderIds.has(node.folder_id)
-        ? `folder:${node.folder_id}`
-        : undefined;
-      const defaultColor = node.type === 'items' ? '#16a085' : '#0c58ab';
-      const color = node.category_color ? `#${node.category_color}` : defaultColor;
-      const classes = [
-        node.type === 'items' ? 'node-resource' : 'node-experiment',
-        ...(centerUid === node.uid ? ['node-center'] : []),
-      ].join(' ');
-
-      elements.push({
-        data: {
-          id: node.uid,
-          label: truncateLabel(node.title || t('entity-default-title', 'Untitled')),
-          fullTitle: node.title,
-          nodeType: node.type,
-          color,
-          url: node.url,
-          ...(parentKey ? { parent: parentKey } : {}),
-        },
-        classes,
-      });
+      elements.push(buildNodeElement(node, includedFolderIds));
     }
 
     for (const edge of edges) {
@@ -198,6 +408,34 @@
     };
   }
 
+  function getStageCoords(nativeEvent: MouseEvent | PointerEvent | TouchEvent): { x: number; y: number } {
+    const rect = stageEl?.getBoundingClientRect();
+    let clientX = 0;
+    let clientY = 0;
+    if ('touches' in nativeEvent && nativeEvent.touches.length > 0) {
+      clientX = nativeEvent.touches[0].clientX;
+      clientY = nativeEvent.touches[0].clientY;
+    } else if ('clientX' in nativeEvent) {
+      clientX = nativeEvent.clientX;
+      clientY = nativeEvent.clientY;
+    }
+    return {
+      x: clientX - (rect?.left ?? 0),
+      y: clientY - (rect?.top ?? 0),
+    };
+  }
+
+  function syncSelectedUidsFromCy(): void {
+    if (!cy) {
+      selectedNodeUids = [];
+      return;
+    }
+    selectedNodeUids = cy
+      .nodes(':selected')
+      .filter(el => !el.data('isFolder'))
+      .map(el => String(el.id()));
+  }
+
   function renderCytoscape(): void {
     if (!canvasEl) return;
 
@@ -211,6 +449,7 @@
     const borderColor = readCssVar('--firstlevel', '#dbdbdb');
     const primaryColor = readCssVar('--primary', '#0c58ab');
     const edgeColor = readCssVar('--secondlevel', '#9aa0a6');
+    const greenColor = readCssVar('--green', '#27ae60');
 
     const elements = buildElements();
     cy = cytoscape({
@@ -218,6 +457,9 @@
       elements,
       minZoom: 0.15,
       maxZoom: 3,
+      boxSelectionEnabled: true,
+      selectionType: 'single',
+      autoungrabify: toolMode === 'wire',
       style: [
         {
           selector: 'node',
@@ -267,6 +509,56 @@
           },
         },
         {
+          selector: 'node:selected',
+          style: {
+            'overlay-color': primaryColor,
+            'overlay-opacity': 0.18,
+            'overlay-padding': 6,
+            'border-color': primaryColor,
+            'border-width': 3,
+          },
+        },
+        {
+          selector: 'node.is-batch-source',
+          style: {
+            'border-color': primaryColor,
+            'border-width': 4,
+            'overlay-color': primaryColor,
+            'overlay-opacity': 0.2,
+            'overlay-padding': 7,
+          },
+        },
+        {
+          selector: 'node.is-batch-target',
+          style: {
+            'border-color': greenColor,
+            'border-width': 4,
+            'overlay-color': greenColor,
+            'overlay-opacity': 0.22,
+            'overlay-padding': 7,
+          },
+        },
+        {
+          selector: 'node.is-wire-source',
+          style: {
+            'border-color': primaryColor,
+            'border-width': 4,
+            'overlay-color': primaryColor,
+            'overlay-opacity': 0.28,
+            'overlay-padding': 8,
+          },
+        },
+        {
+          selector: 'node.is-wire-target',
+          style: {
+            'border-color': greenColor,
+            'border-width': 4,
+            'overlay-color': greenColor,
+            'overlay-opacity': 0.3,
+            'overlay-padding': 9,
+          },
+        },
+        {
           selector: 'node.folder-compound',
           style: {
             'background-color': borderColor,
@@ -291,8 +583,8 @@
             'line-color': edgeColor,
             'target-arrow-color': edgeColor,
             'target-arrow-shape': 'triangle',
-            'arrow-scale': 0.85,
-            width: 1.8,
+            'arrow-scale': 0.9,
+            width: 2,
             opacity: 0.85,
           },
         },
@@ -307,6 +599,15 @@
             'arrow-scale': 0.85,
             width: 1.5,
             opacity: 0.75,
+          },
+        },
+        {
+          selector: 'edge:selected',
+          style: {
+            'line-color': primaryColor,
+            'target-arrow-color': primaryColor,
+            width: 3.4,
+            opacity: 1,
           },
         },
         {
@@ -328,7 +629,7 @@
           style: {
             'line-color': primaryColor,
             'target-arrow-color': primaryColor,
-            width: 2.6,
+            width: 2.8,
             opacity: 1,
           },
         },
@@ -342,13 +643,99 @@
       ],
     });
 
-    cy.on('tap', 'node', event => {
+    cy.on('select unselect', 'node', () => {
+      syncSelectedUidsFromCy();
+    });
+
+    cy.on('mousedown', 'node', event => {
+      const target = event.target;
+      if (target.data('isFolder') || !canEditCanvas) return;
+      const orig = event.originalEvent as MouseEvent | undefined;
+      const wantsWire = toolMode === 'wire' || Boolean(orig?.altKey);
+      if (!wantsWire || (orig && orig.button !== 0)) return;
+
+      const uid = String(target.id());
+      const sourceUids = selectedNodeUids.length > 1 && selectedNodeUids.includes(uid)
+        ? [...selectedNodeUids]
+        : [uid];
+
+      const hasWritable = sourceUids.some(sUid => nodesByUid.get(sUid)?.has_write_access);
+      if (!hasWritable) {
+        notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+        return;
+      }
+
+      orig?.preventDefault();
+      if (toolMode === 'select') {
+        cy?.autoungrabify(true);
+      }
+
+      const pos = orig ? getStageCoords(orig) : target.renderedPosition();
+      activeWireDrag = {
+        sourceUids,
+        cursorX: pos.x,
+        cursorY: pos.y,
+        hoverTargetUid: null,
+      };
+      cy?.nodes().removeClass('is-wire-source is-wire-target');
+      for (const sUid of sourceUids) {
+        cy?.getElementById(sUid).addClass('is-wire-source');
+      }
+    });
+
+    cy.on('mouseover', 'node', event => {
+      if (!activeWireDrag) return;
       const target = event.target;
       if (target.data('isFolder')) return;
-      selectNodeByUid(String(target.id()));
+      const uid = String(target.id());
+      if (activeWireDrag.sourceUids.includes(uid) && activeWireDrag.sourceUids.length === 1) {
+        return;
+      }
+      activeWireDrag = { ...activeWireDrag, hoverTargetUid: uid };
+      cy?.nodes().removeClass('is-wire-target');
+      for (const tUid of resolveDropTargets(activeWireDrag.sourceUids, uid)) {
+        cy?.getElementById(tUid).addClass('is-wire-target');
+      }
+    });
+
+    cy.on('mouseout', 'node', event => {
+      if (!activeWireDrag) return;
+      const uid = String(event.target.id());
+      if (activeWireDrag.hoverTargetUid === uid) {
+        activeWireDrag = { ...activeWireDrag, hoverTargetUid: null };
+        cy?.nodes().removeClass('is-wire-target');
+      }
+    });
+
+    cy.on('tap', 'node', event => {
+      if (activeWireDrag) return;
+      const target = event.target;
+      if (target.data('isFolder')) return;
+      const orig = event.originalEvent as MouseEvent | undefined;
+      if (orig?.shiftKey || orig?.metaKey || orig?.ctrlKey) {
+        if (target.selected()) target.unselect();
+        else target.select();
+        syncSelectedUidsFromCy();
+        return;
+      }
+      selectedEdge = null;
+      selectNodeByUid(String(target.id()), false);
+    });
+
+    cy.on('tap', 'edge', event => {
+      if (activeWireDrag) return;
+      const edgeId = String(event.target.id());
+      const found = edges.find(e => e.id === edgeId) ?? null;
+      selectedNode = null;
+      selectedEdge = found;
+      cy?.elements().removeClass('is-dimmed is-highlighted');
+      if (found) {
+        event.target.addClass('is-highlighted');
+      }
     });
 
     cy.on('dbltap', 'node', event => {
+      if (toolMode === 'wire') return;
       const target = event.target;
       if (target.data('isFolder')) return;
       const url = target.data('url') as string | undefined;
@@ -367,6 +754,8 @@
       cy.layout(buildLayoutOptions(layoutMode)).run();
     }
 
+    syncBatchNodeClasses();
+
     if (centerUid) {
       const center = nodes.find(n => n.uid === centerUid) ?? null;
       if (center && mode === 'global') {
@@ -374,6 +763,259 @@
         highlightNeighborhood(center.uid);
       }
     }
+  }
+
+  function handleWindowPointerMove(event: PointerEvent): void {
+    if (!activeWireDrag) return;
+    const pos = getStageCoords(event);
+    activeWireDrag = {
+      ...activeWireDrag,
+      cursorX: pos.x,
+      cursorY: pos.y,
+    };
+  }
+
+  async function handleWindowPointerUp(): Promise<void> {
+    if (!activeWireDrag) return;
+    const drag = activeWireDrag;
+    activeWireDrag = null;
+
+    if (cy) {
+      cy.nodes().removeClass('is-wire-source is-wire-target');
+      if (toolMode === 'select') {
+        cy.autoungrabify(false);
+      }
+    }
+
+    if (!drag.hoverTargetUid) {
+      return;
+    }
+
+    const targetUids = resolveDropTargets(drag.sourceUids, drag.hoverTargetUid);
+    await connectWires(drag.sourceUids, targetUids, wireBidirectional);
+  }
+
+  function handleWindowKeyDown(event: KeyboardEvent): void {
+    const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+      return;
+    }
+
+    if (event.key === 'Escape') {
+      if (activeWireDrag) {
+        activeWireDrag = null;
+        cy?.nodes().removeClass('is-wire-source is-wire-target');
+        if (toolMode === 'select') cy?.autoungrabify(false);
+      } else if (showAddNodePopover) {
+        showAddNodePopover = false;
+      } else {
+        clearSelection();
+      }
+      return;
+    }
+
+    if (canEditCanvas && (event.key === 'w' || event.key === 'W')) {
+      setToolMode(toolMode === 'wire' ? 'select' : 'wire');
+      return;
+    }
+
+    if (
+      canEditCanvas
+      && selectedEdge
+      && selectedEdge.relation !== 'provenance'
+      && (event.key === 'Delete' || event.key === 'Backspace')
+    ) {
+      event.preventDefault();
+      void disconnectEdge(selectedEdge);
+    }
+  }
+
+  async function connectWires(
+    sourceUids: string[],
+    targetUids: string[],
+    bidirectional: boolean,
+  ): Promise<void> {
+    if (!canEditCanvas || isMutatingLinks) return;
+
+    const { creatable, readonlySkipped } = computeLinkPairs(sourceUids, targetUids, bidirectional);
+    if (creatable.length === 0) {
+      if (readonlySkipped > 0) {
+        notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+      } else {
+        notify.error(t('graph-wire-already-exists', 'Selected connections already exist.'));
+      }
+      return;
+    }
+
+    isMutatingLinks = true;
+    let createdCount = 0;
+    const newEdges: GraphEdge[] = [];
+
+    try {
+      const results = await Promise.allSettled(
+        creatable.map(async ({ src, tgt }) => {
+          const rel = relationForPair(src, tgt);
+          await ApiC.post(`${src.type}/${src.id}/${rel.subModel}/${tgt.id}`, {
+            notifOnSaved: 0,
+            notifOnError: 0,
+          });
+          return {
+            id: `${rel.prefix}:${src.id}:${tgt.id}`,
+            source: src.uid,
+            target: tgt.uid,
+            relation: rel.table,
+          } satisfies GraphEdge;
+        }),
+      );
+
+      for (const res of results) {
+        if (res.status === 'fulfilled') {
+          createdCount += 1;
+          newEdges.push(res.value);
+        }
+      }
+
+      if (newEdges.length > 0) {
+        const deduped = newEdges.filter(ne => !edges.some(existing => existing.id === ne.id));
+        edges = [...edges, ...deduped];
+        if (cy) {
+          cy.add(
+            deduped.map(edge => ({
+              data: {
+                id: edge.id,
+                source: edge.source,
+                target: edge.target,
+                relation: edge.relation,
+              },
+              classes: 'edge-link',
+            })),
+          );
+        }
+        notify.success(t('graph-connect-summary', 'Connected {{created, number}} link(s).', { created: createdCount }));
+      } else {
+        notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+      }
+    } finally {
+      isMutatingLinks = false;
+    }
+  }
+
+  async function disconnectEdge(edge: GraphEdge): Promise<void> {
+    if (!canEditCanvas || isMutatingLinks || edge.relation === 'provenance') return;
+    const src = nodesByUid.get(edge.source);
+    const tgt = nodesByUid.get(edge.target);
+    if (!src || !tgt) return;
+    if (!src.has_write_access) {
+      notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+      return;
+    }
+
+    isMutatingLinks = true;
+    try {
+      const rel = relationForPair(src, tgt);
+      await ApiC.delete(`${src.type}/${src.id}/${rel.subModel}/${tgt.id}`, { notifOnSaved: 0 });
+      edges = edges.filter(e => e.id !== edge.id);
+      if (cy) {
+        cy.getElementById(edge.id).remove();
+      }
+      if (selectedEdge?.id === edge.id) {
+        selectedEdge = null;
+      }
+      notify.success();
+    } finally {
+      isMutatingLinks = false;
+    }
+  }
+
+  async function addReverseEdge(edge: GraphEdge): Promise<void> {
+    await connectWires([edge.target], [edge.source], false);
+  }
+
+  function setBatchSourcesFromSelection(): void {
+    const writable = selectedNodeUids.filter(uid => nodesByUid.get(uid)?.has_write_access);
+    if (writable.length === 0) {
+      notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+      return;
+    }
+    const merged = Array.from(new Set([...batchSourceUids, ...writable]));
+    batchSourceUids = merged;
+    batchTargetUids = batchTargetUids.filter(uid => !merged.includes(uid));
+    showBatchBar = true;
+    syncBatchNodeClasses();
+  }
+
+  function setBatchTargetsFromSelection(): void {
+    if (selectedNodeUids.length === 0) return;
+    const merged = Array.from(new Set([...batchTargetUids, ...selectedNodeUids]));
+    batchTargetUids = merged;
+    batchSourceUids = batchSourceUids.filter(uid => !merged.includes(uid));
+    showBatchBar = true;
+    syncBatchNodeClasses();
+  }
+
+  function clearBatchGroups(): void {
+    batchSourceUids = [];
+    batchTargetUids = [];
+    syncBatchNodeClasses();
+  }
+
+  async function executeBatchConnect(): Promise<void> {
+    await connectWires(batchSourceUids, batchTargetUids, wireBidirectional);
+    clearBatchGroups();
+  }
+
+  function searchEntriesToAdd(): void {
+    window.clearTimeout(addNodeTimer);
+    const q = addNodeQuery.trim();
+    if (q.length < 1) {
+      addNodeResults = [];
+      return;
+    }
+    addNodeTimer = window.setTimeout(async () => {
+      isSearchingAddNode = true;
+      try {
+        const res = await ApiC.getJson<GraphResponse>(Model.Graph, {
+          scope: 3,
+          q,
+          include_orphans: 1,
+          limit: 16,
+          notifOnError: 0,
+        });
+        addNodeResults = (res.nodes ?? []).filter(n => !nodesByUid.has(n.uid));
+      } catch {
+        addNodeResults = [];
+      } finally {
+        isSearchingAddNode = false;
+      }
+    }, 220);
+  }
+
+  function addNodeToCanvas(node: GraphNode): void {
+    if (nodesByUid.has(node.uid)) {
+      selectNodeByUid(node.uid, true);
+      showAddNodePopover = false;
+      return;
+    }
+
+    nodes = [...nodes, node];
+    addNodeResults = addNodeResults.filter(n => n.uid !== node.uid);
+
+    if (!cy) {
+      renderCytoscape();
+    } else {
+      const extent = cy.extent();
+      const jitterX = (Math.random() - 0.5) * 90;
+      const jitterY = (Math.random() - 0.5) * 90;
+      const centerX = (extent.x1 + extent.x2) / 2 + jitterX;
+      const centerY = (extent.y1 + extent.y2) / 2 + jitterY;
+      const def = buildNodeElement(node, new Set<number>());
+      def.position = { x: centerX, y: centerY };
+      cy.add(def);
+    }
+
+    selectNodeByUid(node.uid, true);
+    showAddNodePopover = false;
+    addNodeQuery = '';
   }
 
   function highlightNeighborhood(uid: string): void {
@@ -388,17 +1030,25 @@
 
   function clearSelection(): void {
     selectedNode = null;
-    cy?.elements().removeClass('is-dimmed is-highlighted');
+    selectedEdge = null;
+    selectedNodeUids = [];
+    cy?.elements().unselect().removeClass('is-dimmed is-highlighted');
   }
 
-  function selectNodeByUid(uid: string): void {
+  function selectNodeByUid(uid: string, shouldCenter = true): void {
     const found = nodes.find(n => n.uid === uid) ?? null;
     selectedNode = found;
+    selectedEdge = null;
     if (!found || !cy) return;
     highlightNeighborhood(uid);
     const el = cy.getElementById(uid);
     if (el && !el.empty()) {
-      cy.animate({ center: { eles: el }, duration: 220 });
+      cy.nodes(':selected').unselect();
+      el.select();
+      syncSelectedUidsFromCy();
+      if (shouldCenter) {
+        cy.animate({ center: { eles: el }, duration: 220 });
+      }
     }
   }
 
@@ -415,7 +1065,7 @@
     });
     matches.addClass('is-search-match');
     if (focusFirst && matches.length > 0) {
-      selectNodeByUid(String(matches[0].id()));
+      selectNodeByUid(String(matches[0].id()), true);
     }
   }
 
@@ -463,6 +1113,10 @@
       truncated = Boolean(data.meta?.truncated);
       centerUid = data.meta?.center_uid ?? null;
       selectedNode = null;
+      selectedEdge = null;
+      selectedNodeUids = [];
+      batchSourceUids = [];
+      batchTargetUids = [];
       renderCytoscape();
       if (searchTerm.trim() !== '') {
         applySearchHighlight(false);
@@ -533,18 +1187,109 @@
 
   onMount(() => {
     void fetchGraph();
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('keydown', handleWindowKeyDown);
   });
 
   onDestroy(() => {
+    window.clearTimeout(addNodeTimer);
+    window.removeEventListener('pointermove', handleWindowPointerMove);
+    window.removeEventListener('pointerup', handleWindowPointerUp);
+    window.removeEventListener('keydown', handleWindowKeyDown);
     cy?.destroy();
     cy = null;
   });
 </script>
 
-<div class='relation-graph-shell' class:is-local={mode === 'local'}>
+<div class='relation-graph-shell' class:is-local={mode === 'local'} class:is-wire-mode={toolMode === 'wire'}>
   <div class='graph-toolbar'>
-    {#if !isLocalMode}
-      <div class='graph-toolbar-group'>
+    <div class='graph-toolbar-group'>
+      {#if canEditCanvas}
+        <div class='graph-mode-segmented' role='group' aria-label={t('graph-mode-wire', 'Connect wire')}>
+          <button
+            type='button'
+            class='graph-mode-btn'
+            class:is-active={toolMode === 'select'}
+            aria-pressed={toolMode === 'select'}
+            title={t('graph-mode-select', 'Select')}
+            onclick={() => setToolMode('select')}
+          >
+            <i class='fas fa-arrow-pointer fa-fw' aria-hidden='true'></i>
+            <span>{t('graph-mode-select', 'Select')}</span>
+          </button>
+          <button
+            type='button'
+            class='graph-mode-btn'
+            class:is-active={toolMode === 'wire'}
+            aria-pressed={toolMode === 'wire'}
+            title={`${t('graph-mode-wire', 'Connect wire')} (W)`}
+            onclick={() => setToolMode('wire')}
+          >
+            <i class='fas fa-bezier-curve fa-fw' aria-hidden='true'></i>
+            <span>{t('graph-mode-wire', 'Connect wire')}</span>
+          </button>
+        </div>
+
+        <label class='graph-toggle-pill' title={t('graph-bidirectional', 'Two-way')}>
+          <input type='checkbox' bind:checked={wireBidirectional} />
+          <i class='fas fa-arrows-left-right fa-fw' aria-hidden='true'></i>
+          <span>{wireBidirectional ? t('graph-bidirectional', 'Two-way') : t('graph-one-way', 'One-way')}</span>
+        </label>
+
+        <button
+          type='button'
+          class='btn btn-sm'
+          class:btn-primary={showBatchBar}
+          class:btn-secondary={!showBatchBar}
+          onclick={() => { showBatchBar = !showBatchBar; }}
+        >
+          <i class='fas fa-diagram-next fa-fw mr-1' aria-hidden='true'></i>
+          {t('graph-batch-wire', 'Batch wire')}
+        </button>
+
+        {#if mode === 'global'}
+          <div class='graph-add-node-wrap'>
+            <button
+              type='button'
+              class='btn btn-sm btn-secondary'
+              onclick={() => { showAddNodePopover = !showAddNodePopover; }}
+            >
+              <i class='fas fa-plus fa-fw mr-1' aria-hidden='true'></i>
+              {t('graph-add-node', 'Add entry')}
+            </button>
+            {#if showAddNodePopover}
+              <div class='graph-add-popover'>
+                <input
+                  type='search'
+                  class='form-control form-control-sm'
+                  placeholder={t('graph-add-node-placeholder', 'Search experiment or resource to place on canvas...')}
+                  bind:value={addNodeQuery}
+                  oninput={searchEntriesToAdd}
+                />
+                <div class='graph-add-results'>
+                  {#if isSearchingAddNode}
+                    <div class='graph-add-hint'>{t('loading', 'Loading')}…</div>
+                  {:else if addNodeQuery.trim() === ''}
+                    <div class='graph-add-hint'>{t('graph-add-node-placeholder', 'Search experiment or resource to place on canvas...')}</div>
+                  {:else if addNodeResults.length === 0}
+                    <div class='graph-add-hint'>{t('graph-no-links', 'None in current view')}</div>
+                  {:else}
+                    {#each addNodeResults as item (item.uid)}
+                      <button type='button' class='graph-add-item' onclick={() => addNodeToCanvas(item)}>
+                        <i class={`fas ${item.type === 'items' ? 'fa-cubes-stacked' : 'fa-flask'} fa-fw`} aria-hidden='true'></i>
+                        <span class='graph-add-item-title'>{item.title}</span>
+                      </button>
+                    {/each}
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      {/if}
+
+      {#if !isLocalMode}
         <select
           class='form-control form-control-sm'
           aria-label={t('graph-scope', 'Scope')}
@@ -588,9 +1333,7 @@
           <input type='checkbox' bind:checked={includeOrphans} onchange={() => void fetchGraph()} />
           <span>{t('graph-show-unlinked', 'Show unlinked')}</span>
         </label>
-      </div>
-    {:else}
-      <div class='graph-toolbar-group'>
+      {:else}
         <label class='graph-depth-label'>
           <span>{t('graph-depth', 'Depth')}</span>
           <select
@@ -615,8 +1358,8 @@
             {t('graph-open-full', 'Open in full graph')}
           </a>
         {/if}
-      </div>
-    {/if}
+      {/if}
+    </div>
 
     <div class='graph-toolbar-group graph-toolbar-right'>
       {#if graphFolders.length > 0}
@@ -679,8 +1422,135 @@
     </div>
   </div>
 
-  <div class='graph-stage'>
+  {#if canEditCanvas && (showBatchBar || selectedNodeUids.length > 1)}
+    <div class='graph-batch-bar' id='graphBatchBar'>
+      <div class='graph-batch-group'>
+        <span class='graph-batch-pill is-source'>
+          <i class='fas fa-circle-dot fa-fw' aria-hidden='true'></i>
+          {t('graph-sources', 'Sources')}: <strong>{batchSourceUids.length}</strong>
+        </span>
+        <button
+          type='button'
+          class='btn btn-sm btn-secondary'
+          disabled={selectedNodeUids.length === 0}
+          onclick={setBatchSourcesFromSelection}
+        >
+          {t('graph-set-sources', 'Set as sources')} ({selectedNodeUids.length})
+        </button>
+
+        <i class='fas fa-arrow-right graph-batch-arrow' aria-hidden='true'></i>
+
+        <span class='graph-batch-pill is-target'>
+          <i class='fas fa-bullseye fa-fw' aria-hidden='true'></i>
+          {t('graph-targets', 'Targets')}: <strong>{batchTargetUids.length}</strong>
+        </span>
+        <button
+          type='button'
+          class='btn btn-sm btn-secondary'
+          disabled={selectedNodeUids.length === 0}
+          onclick={setBatchTargetsFromSelection}
+        >
+          {t('graph-set-targets', 'Set as targets')} ({selectedNodeUids.length})
+        </button>
+      </div>
+
+      <div class='graph-batch-group'>
+        {#if batchPreview.cardinality}
+          <span class='graph-cardinality-badge'>{batchPreview.cardinality}</span>
+        {/if}
+        <button
+          type='button'
+          class='btn btn-sm btn-primary'
+          disabled={isMutatingLinks || batchPreview.newCount === 0}
+          onclick={executeBatchConnect}
+        >
+          <i class='fas fa-plug fa-fw mr-1' aria-hidden='true'></i>
+          {t('graph-batch-connect', 'Connect wires')} ({batchPreview.newCount})
+        </button>
+        {#if batchSourceUids.length > 0 || batchTargetUids.length > 0}
+          <button type='button' class='btn btn-sm btn-ghost' onclick={clearBatchGroups}>
+            {t('graph-clear-selection', 'Clear')}
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  {#if toolMode === 'wire'}
+    <div class='graph-wire-banner'>
+      <i class='fas fa-bezier-curve fa-fw' aria-hidden='true'></i>
+      <span>{t('graph-wire-hint', 'Drag a wire from any node to another to connect. Shift+click or Shift+drag to select multiple nodes for 1-to-N, N-to-1, or N-to-M wiring.')}</span>
+    </div>
+  {/if}
+
+  <div class='graph-stage' bind:this={stageEl}>
     <div class='graph-canvas' bind:this={canvasEl}></div>
+
+    {#if previewWirePaths.length > 0}
+      <svg class='graph-wire-overlay' aria-hidden='true'>
+        {#each previewWirePaths as wire (wire.key)}
+          <path
+            class='graph-wire-path'
+            class:is-snapped={wire.snapped}
+            d={wire.d}
+          />
+          <circle
+            class='graph-wire-head'
+            class:is-snapped={wire.snapped}
+            cx={wire.x2}
+            cy={wire.y2}
+            r='5'
+          />
+        {/each}
+      </svg>
+    {/if}
+
+    {#if selectedEdge}
+      {@const edgeSrc = nodesByUid.get(selectedEdge.source)}
+      {@const edgeTgt = nodesByUid.get(selectedEdge.target)}
+      {@const canReverse = Boolean(edgeTgt?.has_write_access) && !existingEdgeKeys.has(`${selectedEdge.target}->${selectedEdge.source}`)}
+      <div class='graph-edge-bar' role='status'>
+        <span class='graph-edge-bar-label'>
+          <strong>{edgeSrc?.title ?? selectedEdge.source}</strong>
+          <i class='fas fa-arrow-right mx-2' aria-hidden='true'></i>
+          <strong>{edgeTgt?.title ?? selectedEdge.target}</strong>
+        </span>
+        {#if canEditCanvas && selectedEdge.relation !== 'provenance'}
+          <div class='graph-edge-bar-actions'>
+            {#if canReverse}
+              <button
+                type='button'
+                class='btn btn-sm btn-secondary'
+                disabled={isMutatingLinks}
+                onclick={() => void addReverseEdge(selectedEdge)}
+              >
+                <i class='fas fa-arrows-left-right fa-fw mr-1' aria-hidden='true'></i>
+                {t('graph-make-bidirectional', 'Add reverse wire')}
+              </button>
+            {/if}
+            {#if edgeSrc?.has_write_access}
+              <button
+                type='button'
+                class='btn btn-sm btn-danger-ghost'
+                disabled={isMutatingLinks}
+                onclick={() => void disconnectEdge(selectedEdge)}
+              >
+                <i class='fas fa-link-slash fa-fw mr-1' aria-hidden='true'></i>
+                {t('graph-disconnect-wire', 'Disconnect wire')}
+              </button>
+            {/if}
+          </div>
+        {/if}
+        <button
+          type='button'
+          class='btn btn-sm btn-ghost'
+          aria-label={t('close', 'Close')}
+          onclick={() => { selectedEdge = null; }}
+        >
+          <i class='fas fa-xmark fa-fw' aria-hidden='true'></i>
+        </button>
+      </div>
+    {/if}
 
     {#if isLoading}
       <div class='graph-overlay'>
@@ -718,8 +1588,10 @@
         node={selectedNode}
         allNodes={nodes}
         allEdges={edges}
-        onSelectNode={selectNodeByUid}
+        canEdit={canEditCanvas}
+        onSelectNode={(uid) => selectNodeByUid(uid, true)}
         onFocusNeighborhood={handleFocusNeighborhood}
+        onDisconnectEdge={(edge) => void disconnectEdge(edge)}
         onClose={clearSelection}
       />
     {/if}

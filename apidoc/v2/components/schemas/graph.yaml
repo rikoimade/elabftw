@@ -54,6 +54,8 @@ properties:
           type: string
         url:
           type: string
+        has_write_access:
+          type: boolean
   edges:
     type: array
     items:

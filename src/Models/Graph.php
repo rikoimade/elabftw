@@ -409,6 +409,14 @@ final class Graph extends AbstractRest
 
     private function getNodeSelectSql(EntityType $entityType): string
     {
+        $writeAccessSql = $this->requester instanceof AnonymousUser || $this->requester->impersonatorId !== null
+            ? '0'
+            : sprintf(
+                'CASE WHEN (entity.locked = 0 AND entity.state = %d AND %s) THEN 1 ELSE 0 END',
+                State::Normal->value,
+                new CanSqlBuilder($this->requester, AccessType::Write, 'entity')->getCanCondition(),
+            );
+
         return sprintf(
             "SELECT
                 entity.id,
@@ -421,6 +429,7 @@ final class Graph extends AbstractRest
                 entity.folder_id,
                 entity.created_from_id,
                 entity.created_from_type,
+                %4\$s AS has_write_access,
                 cat.title AS category_title,
                 cat.color AS category_color,
                 st.title AS status_title,
@@ -438,6 +447,7 @@ final class Graph extends AbstractRest
             $entityType->value,
             $entityType->toCategoryTable(),
             $entityType->toStatusTable(),
+            $writeAccessSql,
         );
     }
 
@@ -593,6 +603,7 @@ final class Graph extends AbstractRest
             'modified_at' => $row['modified_at'] !== null ? (string) $row['modified_at'] : null,
             'owner' => trim((string) ($row['owner'] ?? '')),
             'url' => sprintf('%s?mode=view&id=%d', $type->toPage(), $id),
+            'has_write_access' => (int) ($row['has_write_access'] ?? 0) === 1,
             'created_from_id' => $row['created_from_id'] !== null ? (int) $row['created_from_id'] : null,
             'created_from_type' => $createdFromType,
         );

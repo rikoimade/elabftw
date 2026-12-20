@@ -29,6 +29,7 @@ export interface GraphNode {
   modified_at: string | null;
   owner: string;
   url: string;
+  has_write_access: boolean;
 }
 
 export interface GraphEdge {

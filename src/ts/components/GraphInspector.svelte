@@ -13,15 +13,19 @@
     node,
     allNodes,
     allEdges,
+    canEdit = false,
     onSelectNode,
     onFocusNeighborhood,
+    onDisconnectEdge,
     onClose,
   } = $props<{
     node: GraphNode;
     allNodes: GraphNode[];
     allEdges: GraphEdge[];
+    canEdit?: boolean;
     onSelectNode: (uid: string) => void;
     onFocusNeighborhood: (node: GraphNode) => void;
+    onDisconnectEdge?: (edge: GraphEdge) => void;
     onClose: () => void;
   }>();
 
@@ -150,7 +154,7 @@
     {:else}
       <ul class='graph-link-list'>
         {#each outgoing as item (item.edge.id)}
-          <li>
+          <li class='graph-link-row'>
             <button type='button' class='graph-link-item' onclick={() => onSelectNode(item.target.uid)}>
               <i class={`fas ${item.target.type === 'items' ? 'fa-cubes-stacked' : 'fa-flask'} fa-fw`} aria-hidden='true'></i>
               <span class='graph-link-title'>{item.target.title}</span>
@@ -158,6 +162,17 @@
                 <span class='graph-edge-tag'>{t('graph-provenance', 'Copy')}</span>
               {/if}
             </button>
+            {#if canEdit && node.has_write_access && item.edge.relation !== 'provenance' && onDisconnectEdge}
+              <button
+                type='button'
+                class='graph-unlink-btn'
+                title={t('graph-disconnect-wire', 'Disconnect wire')}
+                aria-label={t('graph-disconnect-wire', 'Disconnect wire')}
+                onclick={() => onDisconnectEdge(item.edge)}
+              >
+                <i class='fas fa-link-slash fa-fw' aria-hidden='true'></i>
+              </button>
+            {/if}
           </li>
         {/each}
       </ul>

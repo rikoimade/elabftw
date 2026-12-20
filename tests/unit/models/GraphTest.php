@@ -26,6 +26,8 @@ use PDO;
 use Symfony\Component\HttpFoundation\InputBag;
 
 use function array_column;
+use function array_filter;
+use function array_values;
 
 final class GraphTest extends \PHPUnit\Framework\TestCase
 {
@@ -179,6 +181,13 @@ final class GraphTest extends \PHPUnit\Framework\TestCase
         $otherUids = array_column($otherGraph['nodes'], 'uid');
         $this->assertSame(array('experiments:' . $publicId), $otherUids);
         $this->assertSame(array(), $otherGraph['edges']);
+        // Owner can write to publicExp; another regular user with only Team read access cannot
+        $ownerPublicNode = array_values(array_filter(
+            $ownerGraph['nodes'],
+            static fn(array $n): bool => $n['uid'] === 'experiments:' . $publicId,
+        ))[0];
+        $this->assertTrue($ownerPublicNode['has_write_access']);
+        $this->assertFalse($otherGraph['nodes'][0]['has_write_access']);
 
         // Centering directly on an unreadable entry throws 404 ResourceNotFoundException
         $this->expectException(ResourceNotFoundException::class);
