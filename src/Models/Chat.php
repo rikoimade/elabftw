@@ -24,6 +24,7 @@ use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Models\Users\Users;
 use Elabftw\Params\Guard;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Promise\Utils as PromiseUtils;
 use JsonException;
@@ -47,11 +48,15 @@ use function html_entity_decode;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_bool;
 use function is_numeric;
 use function is_string;
 use function json_decode;
+use function json_encode;
+use function max;
 use function mb_strlen;
 use function mb_substr;
+use function min;
 use function parse_url;
 use function preg_match;
 use function preg_replace;
@@ -69,6 +74,9 @@ use function trim;
 use function usort;
 
 use const FILTER_VALIDATE_URL;
+use const JSON_THROW_ON_ERROR;
+use const JSON_UNESCAPED_SLASHES;
+use const JSON_UNESCAPED_UNICODE;
 use const PHP_URL_HOST;
 use const PHP_URL_SCHEME;
 use const SORT_NATURAL;
@@ -96,6 +104,10 @@ final class Chat extends AbstractRest
     public const int MAX_LLM_ACTIVE_EXCERPT_LENGTH = 4000;
 
     public const int MAX_PROVIDER_URL_LENGTH = 512;
+
+    public const int MAX_TOOL_ROUNDS = 4;
+
+    public const int MAX_TOOL_CALLS_PER_ROUND = 6;
 
     /**
      * Preset Ollama cluster providers.
@@ -826,33 +838,53 @@ final class Chat extends AbstractRest
         ?array $activeEntity,
         array $selectedEntities,
     ): array {
-        $systemLines = array(
+        $expStatuses = $this->fetchTeamStatuses(EntityType::Experiments);
+        $itemStatuses = $this->fetchTeamStatuses(EntityType::Items);
+        $expCategories = $this->fetchTeamCategories(EntityType::Experiments);
+        $itemCategories = $this->fetchTeamCategories(EntityType::Items);
+
+        $baseSystemLines = array(
             $this->resolvedSystemPrompt !== ''
                 ? $this->resolvedSystemPrompt
                 : implode(' ', array(
                     'You are the eLabFTW Lab Assistant, an intelligent scientific assistant embedded inside the user\'s electronic lab notebook.',
-                    'Ground every statement about the user\'s experiments, resources, measurements, links, and folders strictly in the provided laboratory notebook context.',
-                    'Never fabricate notebook entries, IDs, or experimental results that are not in the context.',
-                    'When giving general scientific advice, troubleshooting, or next-step suggestions, clearly distinguish them from recorded notebook data.',
-                    'Cite notebook entries by title and #ID when referencing them. Keep responses well-structured, concise, and helpful.',
+                    'Use the provided read-only notebook tools whenever the user asks to find, filter, count, inspect, or compare experiments, resources, statuses, categories, folders, or links.',
+                    'All tools are strictly scoped to the current user\'s permissions and current team.',
+                    'Ground every statement about notebook entries, IDs, statuses, and measurements strictly in tool results or provided context — never fabricate entries or IDs.',
+                    'When the user asks about "my" / "I" entries (e.g., "which experiments do I need to redo"), first query with only_mine=true; if none are owned by the user and team_readable_count > 0, you may also check team-readable entries with only_mine=false and clearly distinguish between the user\'s own entries and teammates\' entries.',
+                    'Cite notebook entries by title and #ID. Keep responses well-structured, concise, and helpful.',
                 )),
             sprintf(
-                'Current user: %s (team ID %d).',
+                'Current user: %s (user ID %d, team ID %d).',
                 (string) ($this->requester->userData['fullname'] ?? 'Researcher'),
+                $this->requester->getUserid(),
                 $this->requester->getTeam(),
             ),
         );
 
+        if ($expStatuses !== array()) {
+            $baseSystemLines[] = 'Experiment statuses in this team: ' . implode(', ', $expStatuses) . '.';
+        }
+        if ($itemStatuses !== array()) {
+            $baseSystemLines[] = 'Resource statuses in this team: ' . implode(', ', $itemStatuses) . '.';
+        }
+        if ($expCategories !== array()) {
+            $baseSystemLines[] = 'Experiment categories in this team: ' . implode(', ', array_slice($expCategories, 0, 20)) . '.';
+        }
+        if ($itemCategories !== array()) {
+            $baseSystemLines[] = 'Resource categories in this team: ' . implode(', ', array_slice($itemCategories, 0, 20)) . '.';
+        }
+
         $page = is_string($context['page'] ?? null) ? trim($context['page']) : '';
         if ($page !== '') {
-            $systemLines[] = sprintf('Current page: %s', $page);
+            $baseSystemLines[] = sprintf('Current page: %s', $page);
         }
 
         $references = array();
         $seenUids = array();
 
         if ($activeEntity !== null) {
-            $systemLines[] = $this->formatEntityForPrompt('Active entry', $activeEntity, true);
+            $baseSystemLines[] = $this->formatEntityForPrompt('Active entry', $activeEntity, true);
             $seenUids[(string) $activeEntity['uid']] = true;
             $references[] = $this->toReferenceCard($activeEntity);
 
@@ -871,7 +903,7 @@ final class Chat extends AbstractRest
                 ));
             }
             if ($linkLines !== array()) {
-                $systemLines[] = "Active entry links:\n" . implode("\n", $linkLines);
+                $baseSystemLines[] = "Active entry links:\n" . implode("\n", $linkLines);
             }
         }
 
@@ -881,89 +913,71 @@ final class Chat extends AbstractRest
                 continue;
             }
             $seenUids[$uid] = true;
-            $systemLines[] = $this->formatEntityForPrompt('Selected graph node', $selected, false);
+            $baseSystemLines[] = $this->formatEntityForPrompt('Selected graph node', $selected, false);
             $references[] = $this->toReferenceCard($selected);
         }
 
-        // Permission-filtered notebook retrieval (RAG-lite) so the LLM can answer across the user's readable entries
-        $retrieved = $this->retrieveRelevantEntriesForLlm($message, $seenUids);
-        if ($retrieved['entries'] !== array()) {
-            $blockLines = array($retrieved['heading'] . ':');
-            foreach ($retrieved['entries'] as $entry) {
-                $blockLines[] = $this->formatEntityForPrompt('Entry', $entry, false);
-                if ($retrieved['attach_references']) {
-                    $uid = (string) $entry['uid'];
-                    if (!isset($seenUids[$uid])) {
-                        $seenUids[$uid] = true;
-                        $references[] = $this->toReferenceCard($entry);
-                    }
-                }
-            }
-            $systemLines[] = implode("\n---\n", $blockLines);
-        }
-
-        if (preg_match('/\b(folders?|director(?:y|ies)|tree|organiz(?:e|ation))\b/i', $message) === 1) {
-            $folderContext = $this->formatFoldersForPrompt();
-            if ($folderContext !== '') {
-                $systemLines[] = $folderContext;
-            }
-        }
-
         $messages = array(
-            array('role' => 'system', 'content' => implode("\n\n", $systemLines)),
+            array('role' => 'system', 'content' => implode("\n\n", $baseSystemLines)),
         );
         foreach ($history as $turn) {
             $messages[] = $turn;
         }
         $messages[] = array('role' => 'user', 'content' => $message);
 
-        $headers = array(
-            'Content-Type' => 'application/json',
-            'Accept' => 'application/json',
-        );
-        if ($provider['api_key'] !== '') {
-            $headers['Authorization'] = 'Bearer ' . $provider['api_key'];
-        }
-
-        $client = $this->httpClient ?? new Client(array('timeout' => 120.0, 'connect_timeout' => 10.0));
-
-        if ($provider['protocol'] === 'ollama') {
-            $endpoint = $this->normalizeOllamaBaseUrl($provider['url']) . '/api/chat';
-            $payload = array(
-                'model' => $provider['model'],
-                'stream' => false,
-                'messages' => $messages,
-                'options' => array('temperature' => 0.3),
-            );
-        } else {
-            $endpoint = $this->normalizeOpenAiBaseUrl($provider['url']) . '/chat/completions';
-            $payload = array(
-                'model' => $provider['model'],
-                'messages' => $messages,
-                'temperature' => 0.3,
-            );
-        }
-
-        try {
-            $response = $client->post($endpoint, array(
-                'headers' => $headers,
-                'json' => $payload,
-            ));
-            $decoded = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-        } catch (GuzzleException|JsonException $e) {
-            throw new ImproperActionException(sprintf('AI provider (%s) request failed: %s', $provider['label'], $e->getMessage()));
-        }
-
+        $tools = $this->getLlmToolDefinitions();
+        $useTools = true;
         $rawReply = '';
-        if ($provider['protocol'] === 'ollama') {
-            if (is_array($decoded) && is_array($decoded['message'] ?? null) && is_string($decoded['message']['content'] ?? null)) {
-                $rawReply = $decoded['message']['content'];
+
+        for ($round = 0; $round <= self::MAX_TOOL_ROUNDS; $round++) {
+            $allowToolsThisRound = $useTools && $round < self::MAX_TOOL_ROUNDS;
+
+            try {
+                $decoded = $this->dispatchLlmRequest($provider, $messages, $allowToolsThisRound ? $tools : array());
+            } catch (BadResponseException $e) {
+                $statusCode = $e->getResponse()->getStatusCode();
+                if ($allowToolsThisRound && $round === 0 && ($statusCode === 400 || $statusCode === 422)) {
+                    // Model or gateway does not support tool calling: enrich prompt with structured pre-retrieval and retry without tools
+                    $useTools = false;
+                    $fallbackSystemLines = $this->appendFallbackRetrievalToSystemLines($baseSystemLines, $message, $seenUids, $references);
+                    $messages[0] = array('role' => 'system', 'content' => implode("\n\n", $fallbackSystemLines));
+                    try {
+                        $decoded = $this->dispatchLlmRequest($provider, $messages, array());
+                    } catch (GuzzleException|JsonException $retryEx) {
+                        throw new ImproperActionException(sprintf('AI provider (%s) request failed: %s', $provider['label'], $retryEx->getMessage()));
+                    }
+                } else {
+                    throw new ImproperActionException(sprintf('AI provider (%s) request failed: %s', $provider['label'], $e->getMessage()));
+                }
+            } catch (GuzzleException|JsonException $e) {
+                throw new ImproperActionException(sprintf('AI provider (%s) request failed: %s', $provider['label'], $e->getMessage()));
             }
-        } elseif (is_array($decoded) && is_array($decoded['choices'] ?? null) && is_array($decoded['choices'][0] ?? null)) {
-            $msgObj = $decoded['choices'][0]['message'] ?? null;
-            if (is_array($msgObj) && is_string($msgObj['content'] ?? null)) {
-                $rawReply = $msgObj['content'];
+
+            $parsedTurn = $this->parseLlmTurnResponse($provider['protocol'], $decoded);
+            if ($allowToolsThisRound && $parsedTurn['tool_calls'] !== array()) {
+                $messages[] = $parsedTurn['assistant_message'];
+                foreach (array_slice($parsedTurn['tool_calls'], 0, self::MAX_TOOL_CALLS_PER_ROUND) as $call) {
+                    $toolResult = $this->executeLlmTool($call['name'], $call['arguments'], $seenUids, $references);
+                    $encodedResult = (string) json_encode($toolResult, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    if ($provider['protocol'] === 'ollama') {
+                        $messages[] = array(
+                            'role' => 'tool',
+                            'tool_name' => $call['name'],
+                            'content' => $encodedResult,
+                        );
+                    } else {
+                        $messages[] = array(
+                            'role' => 'tool',
+                            'tool_call_id' => $call['id'],
+                            'content' => $encodedResult,
+                        );
+                    }
+                }
+                continue;
             }
+
+            $rawReply = $parsedTurn['content'];
+            break;
         }
 
         $reply = $this->cleanLlmReply($rawReply);
@@ -983,19 +997,569 @@ final class Chat extends AbstractRest
     }
 
     /**
-     * Retrieve permission-filtered notebook entries to ground LLM answers.
+     * @param array{mode: 'builtin'|'llm', id: string, label: string, protocol: 'builtin'|'ollama'|'openai', url: string, api_key: string, model: string} $provider
+     * @param list<array<string, mixed>> $messages
+     * @param list<array<string, mixed>> $tools
+     * @return array<string, mixed>
+     * @throws GuzzleException
+     * @throws JsonException
+     */
+    private function dispatchLlmRequest(array $provider, array $messages, array $tools): array
+    {
+        $headers = array(
+            'Content-Type' => 'application/json',
+            'Accept' => 'application/json',
+        );
+        if ($provider['api_key'] !== '') {
+            $headers['Authorization'] = 'Bearer ' . $provider['api_key'];
+        }
+
+        $client = $this->httpClient ?? new Client(array('timeout' => 120.0, 'connect_timeout' => 10.0));
+
+        if ($provider['protocol'] === 'ollama') {
+            $endpoint = $this->normalizeOllamaBaseUrl($provider['url']) . '/api/chat';
+            $payload = array(
+                'model' => $provider['model'],
+                'stream' => false,
+                'messages' => $messages,
+                'options' => array('temperature' => 0.3),
+            );
+            if ($tools !== array()) {
+                $payload['tools'] = $tools;
+            }
+        } else {
+            $endpoint = $this->normalizeOpenAiBaseUrl($provider['url']) . '/chat/completions';
+            $payload = array(
+                'model' => $provider['model'],
+                'messages' => $messages,
+                'temperature' => 0.3,
+            );
+            if ($tools !== array()) {
+                $payload['tools'] = $tools;
+                $payload['tool_choice'] = 'auto';
+            }
+        }
+
+        $response = $client->post($endpoint, array(
+            'headers' => $headers,
+            'json' => $payload,
+        ));
+        $decoded = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        return is_array($decoded) ? $decoded : array();
+    }
+
+    /**
+     * @param array<string, mixed> $decoded
+     * @return array{content: string, assistant_message: array<string, mixed>, tool_calls: list<array{id: string, name: string, arguments: array<string, mixed>}>}
+     */
+    private function parseLlmTurnResponse(string $protocol, array $decoded): array
+    {
+        $msgObj = null;
+        if ($protocol === 'ollama') {
+            $msgObj = is_array($decoded['message'] ?? null) ? $decoded['message'] : null;
+        } elseif (is_array($decoded['choices'] ?? null) && is_array($decoded['choices'][0] ?? null)) {
+            $msgObj = is_array($decoded['choices'][0]['message'] ?? null) ? $decoded['choices'][0]['message'] : null;
+        }
+
+        if ($msgObj === null) {
+            return array(
+                'content' => '',
+                'assistant_message' => array('role' => 'assistant', 'content' => ''),
+                'tool_calls' => array(),
+            );
+        }
+
+        $content = is_string($msgObj['content'] ?? null) ? $msgObj['content'] : '';
+        $rawToolCalls = is_array($msgObj['tool_calls'] ?? null) ? $msgObj['tool_calls'] : array();
+        $parsedCalls = array();
+        $normalizedForHistory = array();
+
+        foreach ($rawToolCalls as $idx => $rawCall) {
+            if (!is_array($rawCall) || !is_array($rawCall['function'] ?? null)) {
+                continue;
+            }
+            $fn = $rawCall['function'];
+            $name = is_string($fn['name'] ?? null) ? trim($fn['name']) : '';
+            if ($name === '') {
+                continue;
+            }
+            $callId = is_string($rawCall['id'] ?? null) && trim($rawCall['id']) !== ''
+                ? trim($rawCall['id'])
+                : sprintf('call_%d', $idx + 1);
+            $rawArgs = $fn['arguments'] ?? array();
+            $args = array();
+            if (is_array($rawArgs)) {
+                $args = $rawArgs;
+            } elseif (is_string($rawArgs) && trim($rawArgs) !== '') {
+                try {
+                    $decodedArgs = json_decode($rawArgs, true, 512, JSON_THROW_ON_ERROR);
+                    if (is_array($decodedArgs)) {
+                        $args = $decodedArgs;
+                    }
+                } catch (JsonException) {
+                    $args = array();
+                }
+            }
+
+            $parsedCalls[] = array(
+                'id' => $callId,
+                'name' => $name,
+                'arguments' => $args,
+            );
+
+            if ($protocol === 'ollama') {
+                $normalizedForHistory[] = array(
+                    'id' => $callId,
+                    'function' => array(
+                        'name' => $name,
+                        'arguments' => $args === array() ? (object) array() : $args,
+                    ),
+                );
+            } else {
+                $normalizedForHistory[] = array(
+                    'id' => $callId,
+                    'type' => 'function',
+                    'function' => array(
+                        'name' => $name,
+                        'arguments' => is_string($rawArgs) ? $rawArgs : (string) json_encode($args === array() ? (object) array() : $args),
+                    ),
+                );
+            }
+        }
+
+        $assistantMsg = array(
+            'role' => 'assistant',
+            'content' => $content,
+        );
+        if ($normalizedForHistory !== array()) {
+            $assistantMsg['tool_calls'] = $normalizedForHistory;
+        }
+
+        return array(
+            'content' => $content,
+            'assistant_message' => $assistantMsg,
+            'tool_calls' => $parsedCalls,
+        );
+    }
+
+    /**
+     * Read-only tool definitions exposed to LLMs (all execution is server-side permission-filtered).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function getLlmToolDefinitions(): array
+    {
+        return array(
+            array(
+                'type' => 'function',
+                'function' => array(
+                    'name' => 'search_entries',
+                    'description' => 'Search readable experiments and/or resources in the current user\'s team. Supports filtering by status, category, folder, tag, date range, free-text query, and ownership (only_mine).',
+                    'parameters' => array(
+                        'type' => 'object',
+                        'properties' => array(
+                            'type' => array(
+                                'type' => 'string',
+                                'enum' => array('experiments', 'items', 'all'),
+                                'description' => 'Entry type: "experiments", "items" (resources), or "all". Defaults to "all".',
+                            ),
+                            'query' => array(
+                                'type' => 'string',
+                                'description' => 'Optional keyword to match in title, body, custom ID, tags, status, category, folder, or owner.',
+                            ),
+                            'status' => array(
+                                'type' => 'string',
+                                'description' => 'Optional status filter (e.g. "Need to be redone", "Fail", "Running", "Success"). Partial case-insensitive match.',
+                            ),
+                            'category' => array(
+                                'type' => 'string',
+                                'description' => 'Optional category filter (partial case-insensitive match).',
+                            ),
+                            'folder' => array(
+                                'type' => 'string',
+                                'description' => 'Optional folder name or path filter.',
+                            ),
+                            'tag' => array(
+                                'type' => 'string',
+                                'description' => 'Optional tag filter.',
+                            ),
+                            'only_mine' => array(
+                                'type' => 'boolean',
+                                'description' => 'Set true to return only entries owned by the current user; false for all readable entries in the current team.',
+                            ),
+                            'date_from' => array(
+                                'type' => 'string',
+                                'description' => 'Optional start date filter (YYYY-MM-DD).',
+                            ),
+                            'date_to' => array(
+                                'type' => 'string',
+                                'description' => 'Optional end date filter (YYYY-MM-DD).',
+                            ),
+                            'limit' => array(
+                                'type' => 'integer',
+                                'description' => 'Maximum number of entries to return (1 to 20, default 10).',
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            array(
+                'type' => 'function',
+                'function' => array(
+                    'name' => 'get_entry_details',
+                    'description' => 'Get detailed readable content, metadata, and tags for a specific experiment or resource by ID.',
+                    'parameters' => array(
+                        'type' => 'object',
+                        'required' => array('type', 'id'),
+                        'properties' => array(
+                            'type' => array(
+                                'type' => 'string',
+                                'enum' => array('experiments', 'items'),
+                            ),
+                            'id' => array(
+                                'type' => 'integer',
+                                'description' => 'Numeric ID of the experiment or resource.',
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            array(
+                'type' => 'function',
+                'function' => array(
+                    'name' => 'get_entry_links',
+                    'description' => 'Get incoming and outgoing readable linked entries for a specific experiment or resource.',
+                    'parameters' => array(
+                        'type' => 'object',
+                        'required' => array('type', 'id'),
+                        'properties' => array(
+                            'type' => array(
+                                'type' => 'string',
+                                'enum' => array('experiments', 'items'),
+                            ),
+                            'id' => array(
+                                'type' => 'integer',
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            array(
+                'type' => 'function',
+                'function' => array(
+                    'name' => 'list_workspace_metadata',
+                    'description' => 'List folders (with entry counts), experiment statuses/categories, and resource statuses/categories in the current team.',
+                    'parameters' => array(
+                        'type' => 'object',
+                        'properties' => (object) array(),
+                    ),
+                ),
+            ),
+        );
+    }
+
+    /**
+     * Execute a read-only, CanSqlBuilder-enforced tool call requested by the LLM.
+     *
+     * @param array<string, mixed> $args
+     * @param array<string, bool> $seenUids
+     * @param list<array<string, mixed>> $references
+     * @return array<string, mixed>
+     */
+    private function executeLlmTool(string $name, array $args, array &$seenUids, array &$references): array
+    {
+        return match ($name) {
+            'search_entries' => $this->toolSearchEntries($args, $seenUids, $references),
+            'get_entry_details' => $this->toolGetEntryDetails($args, $seenUids, $references),
+            'get_entry_links' => $this->toolGetEntryLinks($args, $seenUids, $references),
+            'list_workspace_metadata' => $this->toolListWorkspaceMetadata(),
+            default => array('error' => sprintf('Unknown tool "%s".', $name)),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @param array<string, bool> $seenUids
+     * @param list<array<string, mixed>> $references
+     * @return array<string, mixed>
+     */
+    private function toolSearchEntries(array $args, array &$seenUids, array &$references): array
+    {
+        $rawType = is_string($args['type'] ?? null) ? strtolower(trim($args['type'])) : 'all';
+        $types = match ($rawType) {
+            'experiments', 'experiment' => array(EntityType::Experiments),
+            'items', 'item', 'resources', 'resource' => array(EntityType::Items),
+            default => array(EntityType::Experiments, EntityType::Items),
+        };
+
+        $query = is_string($args['query'] ?? null) ? trim($args['query']) : '';
+        $status = is_string($args['status'] ?? null) ? trim($args['status']) : '';
+        $category = is_string($args['category'] ?? null) ? trim($args['category']) : '';
+        $folder = is_string($args['folder'] ?? null) ? trim($args['folder']) : '';
+        $tag = is_string($args['tag'] ?? null) ? trim($args['tag']) : '';
+        $onlyMine = is_bool($args['only_mine'] ?? null)
+            ? $args['only_mine']
+            : (is_string($args['only_mine'] ?? null) && strtolower($args['only_mine']) === 'true');
+        $dateFrom = is_string($args['date_from'] ?? null) ? trim($args['date_from']) : null;
+        $dateTo = is_string($args['date_to'] ?? null) ? trim($args['date_to']) : null;
+        $limit = is_numeric($args['limit'] ?? null) ? max(1, min(20, (int) $args['limit'])) : 10;
+
+        $entries = $this->searchReadableEntries(
+            types: $types,
+            query: $query,
+            onlyMine: $onlyMine,
+            limit: $limit,
+            status: $status !== '' ? $status : null,
+            category: $category !== '' ? $category : null,
+            folder: $folder !== '' ? $folder : null,
+            tag: $tag !== '' ? $tag : null,
+            dateFrom: $dateFrom,
+            dateTo: $dateTo,
+        );
+
+        foreach ($entries as $entry) {
+            $uid = (string) $entry['uid'];
+            if (!isset($seenUids[$uid])) {
+                $seenUids[$uid] = true;
+                $references[] = $this->toReferenceCard($entry);
+            }
+        }
+
+        $result = array(
+            'scope' => $onlyMine ? 'only_mine' : 'current_team_readable',
+            'count' => count($entries),
+            'entries' => array_map(
+                static fn(array $e): array => array(
+                    'uid' => $e['uid'],
+                    'id' => $e['id'],
+                    'type' => $e['type'],
+                    'title' => $e['title'],
+                    'date' => $e['date'],
+                    'owner' => $e['owner'],
+                    'is_mine' => $e['is_mine'],
+                    'status' => $e['status_title'],
+                    'category' => $e['category_title'],
+                    'folder' => $e['folder_name'],
+                    'tags' => $e['tags'],
+                    'excerpt' => $e['excerpt'],
+                ),
+                $entries,
+            ),
+        );
+
+        // If user asked for their own entries and got 0, let the model know how many readable team entries match
+        if ($onlyMine && $entries === array()) {
+            $teamMatches = $this->searchReadableEntries(
+                types: $types,
+                query: $query,
+                onlyMine: false,
+                limit: 20,
+                status: $status !== '' ? $status : null,
+                category: $category !== '' ? $category : null,
+                folder: $folder !== '' ? $folder : null,
+                tag: $tag !== '' ? $tag : null,
+                dateFrom: $dateFrom,
+                dateTo: $dateTo,
+            );
+            $result['team_readable_count'] = count($teamMatches);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @param array<string, bool> $seenUids
+     * @param list<array<string, mixed>> $references
+     * @return array<string, mixed>
+     */
+    private function toolGetEntryDetails(array $args, array &$seenUids, array &$references): array
+    {
+        $rawType = is_string($args['type'] ?? null) ? strtolower(trim($args['type'])) : '';
+        $id = is_numeric($args['id'] ?? null) ? (int) $args['id'] : 0;
+        $entityType = match ($rawType) {
+            'experiments', 'experiment' => EntityType::Experiments,
+            'items', 'item', 'resources', 'resource' => EntityType::Items,
+            default => null,
+        };
+        if ($entityType === null || $id <= 0) {
+            return array('error' => 'Valid type ("experiments" or "items") and positive integer id are required.');
+        }
+
+        $rows = $this->fetchReadableEntriesByIds($entityType, array($id));
+        if ($rows === array()) {
+            return array('error' => 'Entry not found or not readable by the current user.');
+        }
+
+        $entry = $rows[0];
+        $uid = (string) $entry['uid'];
+        if (!isset($seenUids[$uid])) {
+            $seenUids[$uid] = true;
+            $references[] = $this->toReferenceCard($entry);
+        }
+
+        return array(
+            'uid' => $entry['uid'],
+            'id' => $entry['id'],
+            'type' => $entry['type'],
+            'title' => $entry['title'],
+            'custom_id' => $entry['custom_id'],
+            'date' => $entry['date'],
+            'modified_at' => $entry['modified_at'],
+            'owner' => $entry['owner'],
+            'is_mine' => $entry['is_mine'],
+            'status' => $entry['status_title'],
+            'category' => $entry['category_title'],
+            'folder' => $entry['folder_name'],
+            'tags' => $entry['tags'],
+            'content' => $entry['full_text'],
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @param array<string, bool> $seenUids
+     * @param list<array<string, mixed>> $references
+     * @return array<string, mixed>
+     */
+    private function toolGetEntryLinks(array $args, array &$seenUids, array &$references): array
+    {
+        $rawType = is_string($args['type'] ?? null) ? strtolower(trim($args['type'])) : '';
+        $id = is_numeric($args['id'] ?? null) ? (int) $args['id'] : 0;
+        $entityType = match ($rawType) {
+            'experiments', 'experiment' => EntityType::Experiments,
+            'items', 'item', 'resources', 'resource' => EntityType::Items,
+            default => null,
+        };
+        if ($entityType === null || $id <= 0) {
+            return array('error' => 'Valid type ("experiments" or "items") and positive integer id are required.');
+        }
+
+        // Verify the requested center entry itself is readable before listing its links
+        if ($this->fetchReadableEntriesByIds($entityType, array($id)) === array()) {
+            return array('error' => 'Entry not found or not readable by the current user.');
+        }
+
+        $links = $this->fetchEntityLinks($entityType, $id);
+        foreach (array_merge($links['outgoing'], $links['incoming']) as $card) {
+            $uid = (string) $card['uid'];
+            if (!isset($seenUids[$uid])) {
+                $seenUids[$uid] = true;
+                $references[] = $card;
+            }
+        }
+
+        return $links;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function toolListWorkspaceMetadata(): array
+    {
+        $Folders = new Folders($this->requester);
+        $expFolders = array_map(
+            static fn(array $f): array => array(
+                'path' => (string) ($f['full_path'] ?? $f['name']),
+                'entry_count' => (int) ($f['entry_count'] ?? 0),
+            ),
+            array_slice($Folders->readAllForTeam(EntityType::Experiments), 0, 30),
+        );
+        $itemFolders = array_map(
+            static fn(array $f): array => array(
+                'path' => (string) ($f['full_path'] ?? $f['name']),
+                'entry_count' => (int) ($f['entry_count'] ?? 0),
+            ),
+            array_slice($Folders->readAllForTeam(EntityType::Items), 0, 30),
+        );
+
+        return array(
+            'team_id' => $this->requester->getTeam(),
+            'experiments_statuses' => $this->fetchTeamStatuses(EntityType::Experiments),
+            'experiments_categories' => $this->fetchTeamCategories(EntityType::Experiments),
+            'items_statuses' => $this->fetchTeamStatuses(EntityType::Items),
+            'items_categories' => $this->fetchTeamCategories(EntityType::Items),
+            'experiments_folders' => $expFolders,
+            'items_folders' => $itemFolders,
+        );
+    }
+
+    /**
+     * Enrich system lines with heuristic & structured retrieval when the model does not support tool calling.
+     *
+     * @param list<string> $baseSystemLines
+     * @param array<string, bool> $seenUids
+     * @param list<array<string, mixed>> $references
+     * @return list<string>
+     */
+    private function appendFallbackRetrievalToSystemLines(
+        array $baseSystemLines,
+        string $message,
+        array &$seenUids,
+        array &$references,
+    ): array {
+        $lines = $baseSystemLines;
+        $retrieved = $this->retrieveRelevantEntriesForLlm($message, $seenUids);
+        if ($retrieved['entries'] !== array()) {
+            $blockLines = array($retrieved['heading'] . ':');
+            foreach ($retrieved['entries'] as $entry) {
+                $blockLines[] = $this->formatEntityForPrompt('Entry', $entry, false);
+                if ($retrieved['attach_references']) {
+                    $uid = (string) $entry['uid'];
+                    if (!isset($seenUids[$uid])) {
+                        $seenUids[$uid] = true;
+                        $references[] = $this->toReferenceCard($entry);
+                    }
+                }
+            }
+            $lines[] = implode("\n---\n", $blockLines);
+        }
+
+        if (preg_match('/\b(folders?|director(?:y|ies)|tree|organiz(?:e|ation))\b/i', $message) === 1) {
+            $folderContext = $this->formatFoldersForPrompt();
+            if ($folderContext !== '') {
+                $lines[] = $folderContext;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Retrieve permission-filtered notebook entries to ground non-tool LLM answers.
      *
      * @param array<string, bool> $excludeUids
      * @return array{heading: string, entries: list<array<string, mixed>>, attach_references: bool}
      */
     private function retrieveRelevantEntriesForLlm(string $message, array $excludeUids): array
     {
+        $types = $this->detectEntityTypesInMessage($message);
+        $onlyMine = $this->detectOnlyMineIntent($message);
+        $matchedStatus = $this->matchStatusInMessage($message, $types);
+
+        if ($matchedStatus !== null) {
+            $hits = $this->searchReadableEntries($types, '', $onlyMine, 10, status: $matchedStatus);
+            if ($hits === array() && $onlyMine) {
+                $hits = $this->searchReadableEntries($types, '', false, 10, status: $matchedStatus);
+                return array(
+                    'heading' => sprintf('The current user owns 0 entries with status "%s"; readable team entries with status "%s"', $matchedStatus, $matchedStatus),
+                    'entries' => $hits,
+                    'attach_references' => true,
+                );
+            }
+            return array(
+                'heading' => sprintf('Readable entries matching status "%s"%s', $matchedStatus, $onlyMine ? ' (owned by current user)' : ''),
+                'entries' => $hits,
+                'attach_references' => true,
+            );
+        }
+
         $keywords = $this->extractRetrievalKeywords($message);
         $matched = array();
         $matchedUids = $excludeUids;
 
         foreach (array_slice($keywords, 0, 3) as $keyword) {
-            $hits = $this->searchReadableEntries(array(EntityType::Experiments, EntityType::Items), $keyword, false, 4);
+            $hits = $this->searchReadableEntries($types, $keyword, $onlyMine, 4);
             foreach ($hits as $hit) {
                 $uid = (string) $hit['uid'];
                 if (isset($matchedUids[$uid])) {
@@ -1019,7 +1583,10 @@ final class Chat extends AbstractRest
 
         $asksForRecent = preg_match('/\b(recent|latest|newest|overview|my experiments?|my resources?|my entries|what do i have|all experiments?|all resources?)\b/i', $message) === 1;
         if ($asksForRecent || $excludeUids === array()) {
-            $recent = $this->searchReadableEntries(array(EntityType::Experiments, EntityType::Items), '', false, 5);
+            $recent = $this->searchReadableEntries($types, '', $onlyMine, 5);
+            if ($recent === array() && $onlyMine) {
+                $recent = $this->searchReadableEntries($types, '', false, 5);
+            }
             $filtered = array();
             foreach ($recent as $entry) {
                 if (!isset($excludeUids[(string) $entry['uid']])) {
@@ -1038,6 +1605,132 @@ final class Chat extends AbstractRest
             'entries' => array(),
             'attach_references' => false,
         );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function fetchTeamStatuses(EntityType $entityType): array
+    {
+        $sql = sprintf('SELECT title FROM %s WHERE team = :team ORDER BY title ASC', $entityType->toStatusTable());
+        $req = $this->Db->prepare($sql);
+        $req->bindValue(':team', $this->requester->getTeam(), PDO::PARAM_INT);
+        $this->Db->execute($req);
+
+        $titles = array();
+        foreach ($req->fetchAll() as $row) {
+            $title = trim((string) ($row['title'] ?? ''));
+            if ($title !== '') {
+                $titles[] = $title;
+            }
+        }
+        return $titles;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function fetchTeamCategories(EntityType $entityType): array
+    {
+        $sql = sprintf('SELECT title FROM %s WHERE team = :team ORDER BY title ASC', $entityType->toCategoryTable());
+        $req = $this->Db->prepare($sql);
+        $req->bindValue(':team', $this->requester->getTeam(), PDO::PARAM_INT);
+        $this->Db->execute($req);
+
+        $titles = array();
+        foreach ($req->fetchAll() as $row) {
+            $title = trim((string) ($row['title'] ?? ''));
+            if ($title !== '') {
+                $titles[] = $title;
+            }
+        }
+        return $titles;
+    }
+
+    /**
+     * @return list<EntityType>
+     */
+    private function detectEntityTypesInMessage(string $message): array
+    {
+        $lower = strtolower($message);
+        $hasExp = preg_match('/\bexperiments?\b/', $lower) === 1;
+        $hasItem = preg_match('/\b(resources?|items?)\b/', $lower) === 1;
+        if ($hasExp && !$hasItem) {
+            return array(EntityType::Experiments);
+        }
+        if ($hasItem && !$hasExp) {
+            return array(EntityType::Items);
+        }
+        return array(EntityType::Experiments, EntityType::Items);
+    }
+
+    private function detectOnlyMineIntent(string $message): bool
+    {
+        $lower = strtolower($message);
+        if (preg_match('/\b(team|group|colleagues?|everyone|others?|all\s+team)\b/', $lower) === 1) {
+            return false;
+        }
+        return preg_match('/\b(i|my|mine|me)\b/', $lower) === 1;
+    }
+
+    /**
+     * Match natural-language status references (e.g. "need to redo", "failed", "running") against the team's real statuses.
+     *
+     * @param list<EntityType> $types
+     */
+    private function matchStatusInMessage(string $message, array $types): ?string
+    {
+        $lower = strtolower(trim($message));
+        $statuses = array();
+        foreach ($types as $type) {
+            $statuses = array_merge($statuses, $this->fetchTeamStatuses($type));
+        }
+        $statuses = array_values(array_unique($statuses));
+        if ($statuses === array()) {
+            return null;
+        }
+
+        // 1. Exact/substring match of a team status title
+        foreach ($statuses as $status) {
+            $statusLower = strtolower($status);
+            if ($statusLower !== '' && str_contains($lower, $statusLower)) {
+                return $status;
+            }
+        }
+
+        // 2. Common natural-language synonyms mapped to the team's actual status titles
+        $synonymRules = array(
+            array('/\b(redo|redone|re-do|repeat|re-run|rerun)\b/', array('redo')),
+            array('/\b(fail|failed|failing|failure|failures)\b/', array('fail')),
+            array('/\b(running|in progress|ongoing)\b/', array('run', 'progress')),
+            array('/\b(success|succeeded|successful|passed)\b/', array('success', 'pass')),
+        );
+
+        foreach ($synonymRules as [$pattern, $needles]) {
+            if (preg_match($pattern, $lower) !== 1) {
+                continue;
+            }
+            foreach ($statuses as $status) {
+                $statusLower = strtolower($status);
+                foreach ($needles as $needle) {
+                    if (str_contains($statusLower, $needle)) {
+                        return $status;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function normalizeStatusFilter(string $rawStatus, EntityType $entityType): string
+    {
+        $trimmed = trim($rawStatus);
+        if ($trimmed === '') {
+            return '';
+        }
+        $matched = $this->matchStatusInMessage($trimmed, array($entityType));
+        return $matched ?? $trimmed;
     }
 
     /**
@@ -1151,19 +1844,20 @@ final class Chat extends AbstractRest
             return $this->respondWithFolders($activeEntity);
         }
 
-        // 5. Recent entries
-        if (preg_match('/\b(recent|latest|newest|list|my entries|my experiments|my resources|show experiments|show resources)\b/', $lower) === 1) {
-            $onlyMine = preg_match('/\bmy\b/', $lower) === 1;
-            $types = array(EntityType::Experiments, EntityType::Items);
-            if (preg_match('/\bexperiments?\b/', $lower) === 1 && preg_match('/\b(resources?|items?)\b/', $lower) !== 1) {
-                $types = array(EntityType::Experiments);
-            } elseif (preg_match('/\b(resources?|items?)\b/', $lower) === 1 && preg_match('/\bexperiments?\b/', $lower) !== 1) {
-                $types = array(EntityType::Items);
-            }
-            return $this->respondWithRecentEntries($types, $onlyMine, $activeEntity);
+        // 5. Status-based queries (e.g. "which experiments do I need to redo?", "failed experiments")
+        $detectedTypes = $this->detectEntityTypesInMessage($message);
+        $matchedStatus = $this->matchStatusInMessage($message, $detectedTypes);
+        if ($matchedStatus !== null) {
+            return $this->respondWithStatusEntries($detectedTypes, $matchedStatus, $this->detectOnlyMineIntent($message), $activeEntity);
         }
 
-        // 6. Search readable entries (explicit or implicit keyword search)
+        // 6. Recent entries
+        if (preg_match('/\b(recent|latest|newest|list|my entries|my experiments|my resources|show experiments|show resources)\b/', $lower) === 1) {
+            $onlyMine = $this->detectOnlyMineIntent($message);
+            return $this->respondWithRecentEntries($detectedTypes, $onlyMine, $activeEntity);
+        }
+
+        // 7. Search readable entries (explicit or implicit keyword search)
         $searchQuery = $this->extractSearchQuery($message);
         if ($searchQuery !== '') {
             return $this->respondWithSearch($searchQuery, $activeEntity);
@@ -1338,6 +2032,66 @@ final class Chat extends AbstractRest
      * @param array<string, mixed>|null $activeEntity
      * @return array<string, mixed>
      */
+    private function respondWithStatusEntries(array $types, string $statusTitle, bool $onlyMine, ?array $activeEntity): array
+    {
+        $entries = $this->searchReadableEntries($types, '', $onlyMine, 10, status: $statusTitle);
+        $fellBackToTeam = false;
+
+        if ($entries === array() && $onlyMine) {
+            $teamEntries = $this->searchReadableEntries($types, '', false, 10, status: $statusTitle);
+            if ($teamEntries !== array()) {
+                $entries = $teamEntries;
+                $fellBackToTeam = true;
+            }
+        }
+
+        if ($entries === array()) {
+            return $this->buildBuiltinResponse(
+                sprintf('No readable entries with status **%s** were found in your current team.', $statusTitle),
+                array(),
+                $activeEntity,
+            );
+        }
+
+        $header = $fellBackToTeam
+            ? sprintf(
+                'You have no entries of your own with status **%s**, but there %s **%d** readable team %s with that status:',
+                $statusTitle,
+                count($entries) === 1 ? 'is' : 'are',
+                count($entries),
+                count($entries) === 1 ? 'entry' : 'entries',
+            )
+            : sprintf(
+                '%s with status **%s** (%d):',
+                $onlyMine ? '**Your entries**' : '**Readable team entries**',
+                $statusTitle,
+                count($entries),
+            );
+
+        $lines = array($header);
+        $refs = array();
+        foreach ($entries as $entry) {
+            $typeLabel = $entry['type'] === 'items' ? 'Resource' : 'Experiment';
+            $ownerSuffix = !empty($entry['owner']) ? ' · ' . (string) $entry['owner'] : '';
+            $lines[] = sprintf(
+                '- **%s** (%s #%d · %s%s)',
+                (string) $entry['title'],
+                $typeLabel,
+                (int) $entry['id'],
+                (string) ($entry['date'] ?? ''),
+                $ownerSuffix,
+            );
+            $refs[] = $this->toReferenceCard($entry);
+        }
+
+        return $this->buildBuiltinResponse(implode("\n", $lines), $refs, $activeEntity);
+    }
+
+    /**
+     * @param list<EntityType> $types
+     * @param array<string, mixed>|null $activeEntity
+     * @return array<string, mixed>
+     */
     private function respondWithRecentEntries(array $types, bool $onlyMine, ?array $activeEntity): array
     {
         $entries = $this->searchReadableEntries($types, '', $onlyMine, 6);
@@ -1451,36 +2205,107 @@ final class Chat extends AbstractRest
     }
 
     /**
+     * Permission-filtered, team-scoped search across readable experiments and/or resources.
+     *
      * @param list<EntityType> $types
      * @return list<array<string, mixed>>
      */
-    private function searchReadableEntries(array $types, string $query, bool $onlyMine, int $limit): array
-    {
+    private function searchReadableEntries(
+        array $types,
+        string $query = '',
+        bool $onlyMine = false,
+        int $limit = 10,
+        ?string $status = null,
+        ?string $category = null,
+        ?string $folder = null,
+        ?string $tag = null,
+        ?string $dateFrom = null,
+        ?string $dateTo = null,
+        bool $includeArchived = false,
+    ): array {
         $combined = array();
-        $perTypeLimit = count($types) > 1 ? $limit : $limit;
+        $perTypeLimit = max(1, min(25, $limit));
 
         foreach ($types as $entityType) {
             $canFilter = new CanSqlBuilder($this->requester, AccessType::Read, 'entity')->getCanFilter();
-            $where = array('entity.state = :state');
+            $where = array('entity.team = :team_id');
             $params = array(
-                ':state' => array(State::Normal->value, PDO::PARAM_INT),
+                ':team_id' => array($this->requester->getTeam(), PDO::PARAM_INT),
                 ':userid' => array($this->requester->getUserid(), PDO::PARAM_INT),
             );
+
+            if ($includeArchived) {
+                $where[] = 'entity.state IN (:state_normal, :state_archived)';
+                $params[':state_normal'] = array(State::Normal->value, PDO::PARAM_INT);
+                $params[':state_archived'] = array(State::Archived->value, PDO::PARAM_INT);
+            } else {
+                $where[] = 'entity.state = :state';
+                $params[':state'] = array(State::Normal->value, PDO::PARAM_INT);
+            }
 
             if ($onlyMine) {
                 $where[] = 'entity.userid = :mine_userid';
                 $params[':mine_userid'] = array($this->requester->getUserid(), PDO::PARAM_INT);
-            } else {
-                $where[] = 'entity.team = :team_id';
-                $params[':team_id'] = array($this->requester->getTeam(), PDO::PARAM_INT);
+            }
+
+            if ($status !== null && trim($status) !== '') {
+                $normalizedStatus = $this->normalizeStatusFilter($status, $entityType);
+                $where[] = 'LOWER(st.title) LIKE LOWER(:f_status)';
+                $params[':f_status'] = array('%' . $normalizedStatus . '%', PDO::PARAM_STR);
+            }
+
+            if ($category !== null && trim($category) !== '') {
+                $where[] = 'LOWER(cat.title) LIKE LOWER(:f_category)';
+                $params[':f_category'] = array('%' . trim($category) . '%', PDO::PARAM_STR);
+            }
+
+            if ($folder !== null && trim($folder) !== '') {
+                $folderClean = trim($folder);
+                if (str_contains($folderClean, '/')) {
+                    $Folders = new Folders($this->requester);
+                    $folderIds = array();
+                    foreach ($Folders->readAllForTeam($entityType) as $fRow) {
+                        $fullPath = strtolower((string) ($fRow['full_path'] ?? $fRow['name'] ?? ''));
+                        if (str_contains($fullPath, strtolower($folderClean))) {
+                            $folderIds[] = (int) $fRow['id'];
+                        }
+                    }
+                    if ($folderIds === array()) {
+                        continue;
+                    }
+                    $where[] = sprintf('entity.folder_id IN (%s)', implode(', ', $folderIds));
+                } else {
+                    $where[] = 'LOWER(f.name) LIKE LOWER(:f_folder)';
+                    $params[':f_folder'] = array('%' . $folderClean . '%', PDO::PARAM_STR);
+                }
+            }
+
+            if ($tag !== null && trim($tag) !== '') {
+                $where[] = 'EXISTS (SELECT 1 FROM tags2entity AS t2e_f INNER JOIN tags AS tg_f ON tg_f.id = t2e_f.tag_id WHERE t2e_f.item_type = :f_tag_type AND t2e_f.item_id = entity.id AND LOWER(tg_f.tag) LIKE LOWER(:f_tag))';
+                $params[':f_tag_type'] = array($entityType->value, PDO::PARAM_STR);
+                $params[':f_tag'] = array('%' . trim($tag) . '%', PDO::PARAM_STR);
+            }
+
+            if ($dateFrom !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom) === 1) {
+                $where[] = 'entity.date >= :date_from';
+                $params[':date_from'] = array($dateFrom, PDO::PARAM_STR);
+            }
+
+            if ($dateTo !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo) === 1) {
+                $where[] = 'entity.date <= :date_to';
+                $params[':date_to'] = array($dateTo, PDO::PARAM_STR);
             }
 
             if ($query !== '') {
-                $where[] = '(entity.title LIKE :q_title OR entity.body LIKE :q_body OR CAST(entity.custom_id AS CHAR) LIKE :q_cid OR EXISTS (SELECT 1 FROM tags2entity AS t2e INNER JOIN tags AS tg ON tg.id = t2e.tag_id WHERE t2e.item_type = :q_tag_type AND t2e.item_id = entity.id AND tg.tag LIKE :q_tag))';
+                $where[] = '(entity.title LIKE :q_title OR entity.body LIKE :q_body OR CAST(entity.custom_id AS CHAR) LIKE :q_cid OR st.title LIKE :q_status OR cat.title LIKE :q_cat OR f.name LIKE :q_folder OR CONCAT(u.firstname, \' \', u.lastname) LIKE :q_owner OR EXISTS (SELECT 1 FROM tags2entity AS t2e INNER JOIN tags AS tg ON tg.id = t2e.tag_id WHERE t2e.item_type = :q_tag_type AND t2e.item_id = entity.id AND tg.tag LIKE :q_tag))';
                 $like = '%' . $query . '%';
                 $params[':q_title'] = array($like, PDO::PARAM_STR);
                 $params[':q_body'] = array($like, PDO::PARAM_STR);
                 $params[':q_cid'] = array($like, PDO::PARAM_STR);
+                $params[':q_status'] = array($like, PDO::PARAM_STR);
+                $params[':q_cat'] = array($like, PDO::PARAM_STR);
+                $params[':q_folder'] = array($like, PDO::PARAM_STR);
+                $params[':q_owner'] = array($like, PDO::PARAM_STR);
                 $params[':q_tag_type'] = array($entityType->value, PDO::PARAM_STR);
                 $params[':q_tag'] = array($like, PDO::PARAM_STR);
             }
@@ -1513,6 +2338,7 @@ final class Chat extends AbstractRest
         return sprintf(
             "SELECT
                 entity.id,
+                entity.userid,
                 entity.title,
                 entity.body,
                 entity.custom_id,
@@ -1546,6 +2372,7 @@ final class Chat extends AbstractRest
         $ids = array_values(array_map(static fn(array $row): int => (int) $row['id'], $rows));
         $tagsById = $this->fetchTagsForIds($entityType, $ids);
         $page = $entityType === EntityType::Items ? 'database.php' : 'experiments.php';
+        $currentUserId = $this->requester->getUserid();
 
         $hydrated = array();
         foreach ($rows as $row) {
@@ -1562,6 +2389,7 @@ final class Chat extends AbstractRest
                 'status_title' => $row['status_title'] !== null ? (string) $row['status_title'] : null,
                 'folder_name' => $row['folder_name'] !== null ? (string) $row['folder_name'] : null,
                 'owner' => trim((string) ($row['owner'] ?? '')),
+                'is_mine' => (int) ($row['userid'] ?? 0) === $currentUserId,
                 'tags' => $tagsById[$id] ?? array(),
                 'excerpt' => $this->toPlainExcerpt((string) ($row['body'] ?? ''), self::MAX_EXCERPT_LENGTH),
                 'full_text' => $this->toPlainExcerpt((string) ($row['body'] ?? ''), self::MAX_LLM_ACTIVE_EXCERPT_LENGTH),
