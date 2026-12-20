@@ -7,14 +7,14 @@
 #   docker build -t ghcr.io/rikoimade/elabftw:custom -f containers/deploy-test/Dockerfile .
 
 ARG ELABIMG_BASE=elabftw/elabimg:edge
-ARG ELABFTW_VERSION=6.1.3
+ARG ELABFTW_VERSION=
 
 ###########
 # BUILDER #
 ###########
 FROM ${ELABIMG_BASE} AS builder
 
-ARG ELABFTW_VERSION=6.1.3
+ARG ELABFTW_VERSION=
 ENV ELABFTW_VERSION=${ELABFTW_VERSION}
 ENV TMPDIR=/var/cache/elabftw/php/tmp
 ENV COREPACK_HOME=/var/cache/elabftw/corepack
@@ -51,6 +51,7 @@ COPY ./src/patches /elabftw/src/patches
 RUN yarn install --immutable
 
 # 3. Application source and production build
+COPY ./VERSION /elabftw/VERSION
 COPY ./bin /elabftw/bin
 COPY ./.babelrc ./builder.js ./node-builder.js ./tsconfig.json /elabftw/
 COPY ./src /elabftw/src
@@ -68,7 +69,7 @@ RUN yarn run buildall:prod \
 ###########
 FROM ${ELABIMG_BASE} AS runtime
 
-ARG ELABFTW_VERSION=6.1.3
+ARG ELABFTW_VERSION=
 ENV ELABFTW_VERSION=${ELABFTW_VERSION}
 
 LABEL org.opencontainers.image.title="eLabFTW (custom fork)" \

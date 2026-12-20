@@ -15,14 +15,18 @@ namespace Elabftw\Elabftw;
 use DirectoryIterator;
 
 use function bin2hex;
+use function dirname;
+use function file_get_contents;
+use function file_put_contents;
+use function getenv;
 use function implode;
+use function is_file;
+use function is_string;
 use function ksort;
 use function preg_match;
 use function random_bytes;
-use function dirname;
-use function file_put_contents;
-use function getenv;
 use function sprintf;
+use function trim;
 
 // Composer runs this before generating its autoloader. Reading the filename
 // pattern does not instantiate Migrations or connect to the database.
@@ -45,14 +49,30 @@ $migrationsCode = $migrationEntries === array()
     ? 'array()'
     : "array(\n" . implode("\n", $migrationEntries) . "\n    )";
 
-$version = getenv('ELABFTW_VERSION') ?: 'dev';
+$versionFile = dirname(__DIR__, 2) . '/VERSION';
+$fileVersion = is_file($versionFile) ? trim((string) file_get_contents($versionFile)) : '';
+$envVersion = getenv('ELABFTW_VERSION');
+$envVersionStr = is_string($envVersion) ? trim($envVersion) : '';
+$isDevMode = getenv('DEV_MODE') === 'true';
+
+// In dev containers, ELABFTW_VERSION may be inherited from the base elabimg image;
+// prefer the repository's VERSION file when present in DEV_MODE.
+if ($isDevMode && $fileVersion !== '') {
+    $version = $fileVersion;
+} elseif ($envVersionStr !== '') {
+    $version = $envVersionStr;
+} elseif ($fileVersion !== '') {
+    $version = $fileVersion;
+} else {
+    $version = 'dev';
+}
 
 // version int format is used to compare with last_seen_version of users
 // major is untouched, and minor and patch are padded with one 0 each
 // we should be pretty safe from ever reaching 100 as a minor or patch version!
 
 $versionInt = 0;
-if (preg_match('/^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\d*)?$/', $version, $m)) {
+if (preg_match('/^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/', $version, $m)) {
     $versionInt = ((int) $m[1]) * 10000 + ((int) $m[2]) * 100 + (int) $m[3];
 }
 

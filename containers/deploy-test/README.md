@@ -2,14 +2,25 @@
 
 Deploy the custom eLabFTW fork (Team Hub, Folders, Relation Graph canvas, and Lab Assistant Chat) on a remote Intel NUC using the prebuilt GitHub Container Registry image (`ghcr.io/rikoimade/elabftw:custom`).
 
-## How images are built
+## Versioning & how images are built
 
-Pushing to the `custom` branch automatically triggers `.github/workflows/build-custom-image.yml`, which builds `containers/deploy-test/Dockerfile` on top of `elabftw/elabimg:edge` (in ~2–3 minutes) and pushes:
+The single source of truth for the fork version is the root `VERSION` file using `<upstream>-custom.<revision>` (starting at `6.1.3-custom.1`).
 
-- `ghcr.io/rikoimade/elabftw:custom`
-- `ghcr.io/rikoimade/elabftw:sha-<short-sha>`
+- Inside eLabFTW (footer, Sysconfig, `/api/v2/info`, exports), `src/tools/mkbuildinfo.php` embeds that exact string as `BuildInfo::VERSION` while computing `BuildInfo::VERSION_INT` (`60103`) from the upstream `6.1.3` base.
+- Pushing to the `custom` branch (or pushing a git tag like `v6.1.3-custom.1` / `6.1.3-custom.1`) automatically triggers `.github/workflows/build-custom-image.yml`, which builds `containers/deploy-test/Dockerfile` on top of `elabftw/elabimg:edge` (~2–3 minutes) and pushes:
+  - `ghcr.io/rikoimade/elabftw:<VERSION>` (e.g., `6.1.3-custom.1` — pinned release tag)
+  - `ghcr.io/rikoimade/elabftw:custom` (rolling latest on `custom`)
+  - `ghcr.io/rikoimade/elabftw:sha-<short-sha>` (exact commit tag)
 
-You can also trigger a manual build from the GitHub **Actions** tab (**Build custom test image (GHCR)**).
+To cut a new versioned release:
+```bash
+echo '6.1.3-custom.2' > VERSION
+git add VERSION && git commit -m "chore(release): bump version to 6.1.3-custom.2"
+git tag v6.1.3-custom.2
+git push origin custom --tags
+```
+
+You can also trigger a manual build with a custom version override from the GitHub **Actions** tab (**Build custom test image (GHCR)**).
 
 ## 1. First-time setup on the Intel NUC
 
