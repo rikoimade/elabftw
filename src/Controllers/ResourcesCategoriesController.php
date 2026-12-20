@@ -14,6 +14,8 @@ namespace Elabftw\Controllers;
 
 use Override;
 
+use function _;
+
 /**
  * For resources-categories.php
  */
@@ -28,6 +30,6 @@ final class ResourcesCategoriesController extends AbstractHtmlController
     #[Override]
     protected function getPageTitle(): string
     {
-        return _('Resources categories');
+        return _('Resource categories');
     }
 }

@@ -13,10 +13,14 @@ declare(strict_types=1);
 namespace Elabftw\Models;
 
 use Elabftw\Enums\Action;
+use Elabftw\Enums\BasePermissions;
 use Elabftw\Enums\RequestableAction;
 use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Exceptions\ResourceNotFoundException;
 use Elabftw\Models\Users\Users;
 use Elabftw\Traits\TestsUtilsTrait;
+
+use function sprintf;
 
 class RequestActionsTest extends \PHPUnit\Framework\TestCase
 {
@@ -29,13 +33,14 @@ class RequestActionsTest extends \PHPUnit\Framework\TestCase
     protected function setUp(): void
     {
         $Users = new Users(1, 1);
-        $this->Experiments = $this->getFreshExperiment();
+        $this->Experiments = new Experiments($Users);
+        $this->Experiments->setId($this->Experiments->create(canreadBase: BasePermissions::Team));
         $this->RequestActions = new RequestActions($Users, $this->Experiments);
     }
 
     public function testPostAction(): void
     {
-        $targetUser = $this->getUserInTeam(2);
+        $targetUser = $this->getUserInTeam(1);
         $reqBody = array(
             'target_userid' => $targetUser->userid,
             'target_action' => RequestableAction::Archive->value,
@@ -74,7 +79,7 @@ class RequestActionsTest extends \PHPUnit\Framework\TestCase
 
     public function testRemove(): void
     {
-        $targetUser = $this->getUserInTeam(2);
+        $targetUser = $this->getUserInTeam(1);
         $reqBody = array(
             'target_userid' => $targetUser->userid,
             'target_action' => RequestableAction::Archive->value,
@@ -92,8 +97,35 @@ class RequestActionsTest extends \PHPUnit\Framework\TestCase
 
     public function testReadOne(): void
     {
-        $this->RequestActions->setId(1);
+        $targetUser = $this->getUserInTeam(1);
+        $reqBody = array(
+            'target_userid' => $targetUser->userid,
+            'target_action' => RequestableAction::Archive->value,
+        );
+        $id = $this->RequestActions->postAction(
+            Action::Create, // this action is irrelevant
+            $reqBody,
+        );
+        $this->RequestActions->setId($id);
         $this->assertIsArray($this->RequestActions->readOne());
+    }
+
+    public function testCannotReadOneFromAnotherExperiment(): void
+    {
+        $targetUser = $this->getUserInTeam(1);
+        $reqBody = array(
+            'target_userid' => $targetUser->userid,
+            'target_action' => RequestableAction::Archive->value,
+        );
+        $id = $this->RequestActions->postAction(
+            Action::Create, // this action is irrelevant
+            $reqBody,
+        );
+        $OtherExperiments = $this->getFreshExperiment();
+        $OtherRequestActions = new RequestActions($targetUser, $OtherExperiments);
+        $OtherRequestActions->setId($id);
+        $this->expectException(ResourceNotFoundException::class);
+        $OtherRequestActions->readOne();
     }
 
     public function testGetApiPath(): void

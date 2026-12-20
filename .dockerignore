@@ -1,4 +1,23 @@
-# because we build ci images here
-cache
-exports
-uploads
+apidoc
+CHANGELOG.md
+CITATION.cff
+codemeta.json
+containers/elabimg/docker-compose-EXAMPLE.yml
+containers/cypress
+containers/elabctl
+containers/elabtmp
+containers/mysqltmp
+containers/README.md
+CONTRIBUTING.md
+documentation/
+FUNDING.yml
+GOVERNANCE.md
+ideas
+LICENSE
+paper.bib
+paper.md
+README.md
+SECURITY.md
+todo
+TRADEMARK.md
+vendor

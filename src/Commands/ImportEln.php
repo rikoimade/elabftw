@@ -13,6 +13,8 @@ declare(strict_types=1);
 namespace Elabftw\Commands;
 
 use Elabftw\Enums\EntityType;
+use Elabftw\Enums\Storage;
+use Elabftw\Factories\CompoundsFactory;
 use Elabftw\Import\TrustedEln;
 use Elabftw\Interfaces\StorageInterface;
 use Elabftw\Models\Users\UltraAdmin;
@@ -30,6 +32,10 @@ use Symfony\Component\Console\Helper\QuestionHelper;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Override;
 
+use function array_map;
+use function implode;
+use function sprintf;
+
 /**
  * Import an ELN archive
  */
@@ -46,7 +52,7 @@ final class ImportEln extends Command
     {
         $this->setDescription('Import everything from a .eln')
             ->setHelp('Every node of type Dataset is created. If the .eln has been produced by eLabFTW, everything will be imported, otherwise the results may vary. Use verbose flags (-v or -vv) to get more information about what is happening. If a userid is provided through the --userid option, all entries will be created with that user as the author.  Otherwise, entry ownership will be determined by user account email addresses and userid values mapped accordingly. Any users in the .eln that do not exist on this server will be created as needed.')
-            ->addArgument('file', InputArgument::REQUIRED, 'Name of the file to import. Must be present in /elabftw/exports/ folder in the container')
+            ->addArgument('file', InputArgument::REQUIRED, 'Name of the file to import. Must be present in /var/lib/elabftw/exports/ folder in the container')
             ->addArgument('teamid', InputArgument::REQUIRED, 'Target team ID')
             ->addOption('userid', 'u', InputOption::VALUE_REQUIRED, 'Target user ID')
             ->addOption('type', 't', InputOption::VALUE_REQUIRED, 'Force entity type. Values: ' . implode(', ', array_map(fn($case) => $case->value, EntityType::cases())))
@@ -82,22 +88,29 @@ final class ImportEln extends Command
         }
         $Importer = new TrustedEln(
             $user,
+            $user,
             $UploadedFile,
-            $this->Fs->getFs(),
+            Storage::EXPORTS->getStorage()->getFs(),
             $logger,
+            CompoundsFactory::getCompounds($user),
             $entityType,
             category: $defaultCategory,
             verifyChecksum: (bool) $input->getOption('checksum'),
             checksumErrorSkip: (bool) $input->getOption('checksum-error-skip'),
         );
-        if ($input->getOption('dry-run')) {
-            // this is necessary so -vv isn't required to get dry run info
-            $output->setVerbosity(Output::VERBOSITY_VERY_VERBOSE);
-            $logger->info(sprintf('%d records found', $Importer->getCount()));
-            return Command::SUCCESS;
+        try {
+            $Importer->prepare();
+            if ($input->getOption('dry-run')) {
+                // this is necessary so -vv isn't required to get dry run info
+                $output->setVerbosity(Output::VERBOSITY_VERY_VERBOSE);
+                $logger->info(sprintf('%d records found', $Importer->getCount()));
+                return Command::SUCCESS;
+            }
+            $Importer->requesterIsAuthor = $requesterIsAuthor;
+            $Importer->import();
+        } finally {
+            $Importer->cleanup();
         }
-        $Importer->requesterIsAuthor = $requesterIsAuthor;
-        $Importer->import();
         $logger->info(sprintf('Import finished for Team with ID %d%s', $teamid, $infoTrailer));
         /** @var QuestionHelper */
         $helper = $this->getHelper('question');

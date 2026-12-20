@@ -13,10 +13,14 @@ declare(strict_types=1);
 namespace Elabftw\Services;
 
 use Elabftw\Elabftw\App;
+use Elabftw\Elabftw\BuildInfo;
 use Elabftw\Enums\Notifications;
 use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Models\Notifications\BookingApprovalUpdated;
 
 use function sprintf;
+use function _;
+use function htmlspecialchars;
 
 /**
  * When values need to be transformed before display
@@ -46,9 +50,34 @@ final class Transform
                     _('New comment on your entry.'),
                     $notif['created_at'],
                 ),
+            Notifications::BookingApprovalRequested =>
+                sprintf(
+                    '<span data-action="ack-notif" data-id="%d" data-href="scheduler.php?tab=3">%s</span>' . $relativeMoment,
+                    (int) $notif['id'],
+                    sprintf(_('%s requested booking approval.'), htmlspecialchars($notif['body']['requester_fullname'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')),
+                    $notif['created_at'],
+                ),
+            Notifications::BookingApprovalUpdated =>
+                sprintf(
+                    '<span data-action="ack-notif" data-id="%d" data-href="scheduler.php?tab=%d">%s</span>' . $relativeMoment,
+                    (int) $notif['id'],
+                    $notif['body']['tab'] ?? ($notif['body']['status'] === 'cancelled' ? 3 : 2),
+                    $notif['body']['status'] === 'cancelled'
+                        ? sprintf(
+                            _('%s cancelled a pending booking for %s.'),
+                            htmlspecialchars($notif['body']['requester_fullname'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                            htmlspecialchars($notif['body']['item_title'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+                        )
+                        : sprintf(
+                            _('Booking request for %s: %s'),
+                            htmlspecialchars($notif['body']['item_title'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                            htmlspecialchars(BookingApprovalUpdated::translateStatus($notif['body']['status']), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                        ),
+                    $notif['created_at'],
+                ),
             Notifications::EventDeleted =>
                 sprintf(
-                    '<span data-action="ack-notif" data-id="%d" data-href="team.php?item=%d">%s (%s)</span>' . $relativeMoment,
+                    '<span data-action="ack-notif" data-id="%d" data-href="scheduler.php?items[]=%d">%s (%s)</span>' . $relativeMoment,
                     (int) $notif['id'],
                     (int) $notif['body']['event']['item'],
                     _('A booked slot was deleted from the scheduler.'),
@@ -108,8 +137,8 @@ final class Transform
                 ),
             Notifications::NewVersionInstalled =>
                 sprintf(
-                    '<a class="color-white" href="%s" target="_blank">%s</a>' . $relativeMoment,
-                    App::getWhatsnewLink(App::INSTALLED_VERSION_INT),
+                    '<a class="text-white" href="%s" target="_blank">%s</a>' . $relativeMoment,
+                    App::getWhatsnewLink(BuildInfo::VERSION_INT),
                     sprintf(_('A new eLabFTW version has been installed since your last visit.%sRead the release notes by clicking this message.'), '<br>'),
                     $notif['created_at'],
                 ),
@@ -123,6 +152,16 @@ final class Transform
                         _('%s has requested %s from you.'),
                         $notif['body']['requester_fullname'],
                         $notif['body']['action'],
+                    ),
+                    $notif['created_at'],
+                ),
+            Notifications::WebhookDisabled =>
+                sprintf(
+                    '<span data-action="ack-notif" data-id="%d">%s</span>' . $relativeMoment,
+                    (int) $notif['id'],
+                    sprintf(
+                        _('A webhook was disabled after too many failed deliveries: %s'),
+                        htmlspecialchars($notif['body']['url'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
                     ),
                     $notif['created_at'],
                 ),

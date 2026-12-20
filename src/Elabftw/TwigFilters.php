@@ -20,14 +20,21 @@ use Elabftw\Enums\Metadata as MetadataEnum;
 use Elabftw\Enums\Scope;
 use Elabftw\Exceptions\ResourceNotFoundException;
 use Elabftw\Models\Users\Users;
+use Exception;
 
 use function is_array;
 use function implode;
+use function hash;
 use function str_split;
 use function is_string;
 use function json_decode;
 use function sprintf;
 use function nl2br;
+use function _;
+use function array_key_exists;
+use function in_array;
+use function trim;
+use function array_values;
 
 /**
  * Twig filters
@@ -38,18 +45,24 @@ final class TwigFilters
      * For displaying messages using bootstrap alerts
      * $level can be a string when coming from a twig template
      */
-    public static function displayMessage(string $message, string|MessageLevels $level, bool $closable = true, string $dismissKey = ''): string
+    public static function displayMessage(string $message, string|MessageLevels $level, bool $closable = true): string
     {
         $level = $level instanceof MessageLevels ? $level : MessageLevels::from($level);
 
         $crossLink = '';
         if ($closable) {
-            $crossLink = sprintf("<a href='#' class='close' data-dismiss='alert' data-action='save-dismiss' data-dismiss-key='%s'>&times;</a>", $dismissKey);
+            // xxh3 is super fast and a good fit for this non-cryptographic use case
+            $crossLink = sprintf(
+                "<a href='#' class='close' data-dismiss='alert' data-action='save-dismiss' data-dismiss-key='%s'>&times;</a>",
+                hash('xxh3', $message),
+            );
         }
 
         // "status" role: see WCAG2.1 4.1.3
+        // we set it hidden to avoid a flash, js will make it visible or not depending on dismiss key value/presence
         return sprintf(
-            "<div role='status' class='alert alert-%s'><i class='fa-fw fas %s color-%s'></i>%s %s</div>",
+            "<div role='status' %s class='alert alert-%s'><i class='fa-fw fas %s color-%s'></i>%s %s</div>",
+            $closable ? 'hidden' : '',
             $level->toAlertClass(),
             $level->toFaIcon(),
             $level->toAlertClass(),
@@ -63,19 +76,34 @@ final class TwigFilters
         return Scope::toIcon(Scope::from($scope));
     }
 
+    public static function userid2fullname(?int $userid): string
+    {
+        // maybe user was deleted!
+        try {
+            $user = new Users((int) $userid);
+        } catch (ResourceNotFoundException) {
+            return 'Unknown';
+        }
+        return $user->userData['fullname'];
+    }
+
     /**
      * Process the metadata json string into html, for extra fields view mode
      * @psalm-suppress PossiblyUnusedMethod this method is used in twig templates
      */
     public static function formatMetadata(string $json): string
     {
-        $final = '';
-        $Metadata = new Metadata($json);
-        $extraFields = $Metadata->getExtraFields();
+        try {
+            $Metadata = new Metadata($json);
+            $extraFields = $Metadata->getExtraFields();
+        } catch (Exception $e) {
+            return self::displayMessage(Tools::eLabHtmlspecialchars($e->getMessage()), 'ko', false);
+        }
         if (empty($extraFields)) {
             return $Metadata->getRaw();
         }
 
+        $final = '';
         $grouped = $Metadata->getGroupedExtraFields();
 
         foreach ($grouped as $group) {
@@ -96,80 +124,35 @@ final class TwigFilters
                     : '';
                 $value = $field[MetadataEnum::Value->value] ?? '';
                 $metadataType = $field[MetadataEnum::Type->value] ?? 'text';
-                // special case: type:checkbox
-                if ($metadataType === 'checkbox') {
-                    $checked = $field[MetadataEnum::Value->value] === 'on' ? ' checked="checked"' : '';
-                    $value = '<input class="d-block" disabled type="checkbox"' . $checked . '>';
-                }
-                // special case: type:text (becomes a textarea, handling multiple lines)
-                elseif ($metadataType === 'text') {
-                    $value = nl2br(Tools::eLabHtmlspecialchars($value));
-                }
-                // special case: type:url
-                elseif ($metadataType === 'url') {
-                    $value = sprintf(
-                        '<a href="%1$s"%2$s>%1$s</a>',
-                        Tools::eLabHtmlspecialchars($value),
-                        $newTab,
-                    );
-                }
-                // special case: type:email (creates a mailto link)
-                elseif ($metadataType === 'email') {
-                    $value = sprintf(
-                        '<a href="mailto:%1$s">%1$s</a>',
-                        Tools::eLabHtmlspecialchars($value),
-                    );
-                }
-                // special case: type:exp/items (displays the title with a link to the entity)
-                elseif (in_array($metadataType, array(EntityType::Experiments->value, EntityType::Items->value), true)) {
-                    $id = isset($field[MetadataEnum::Value->value]) ? (int) $field[MetadataEnum::Value->value] : 0;
-                    $page = $metadataType === EntityType::Items->value ? EntityType::Items->toPage() : EntityType::Experiments->toPage();
-                    $value = sprintf(
-                        '<a href="/%s?mode=view&amp;id=%d"%s><span %s data-id="%d" data-endpoint=%s>%s</span></a>',
-                        $page,
-                        $id,
-                        $newTab,
-                        $id !== 0 ? 'data-replace-with-title="true"' : '',
-                        $id,
-                        $metadataType,
-                        Tools::eLabHtmlspecialchars($value),
-                    );
-                }
-                // special case: type:users (displays the full name of the user)
-                elseif ($metadataType === 'users' && !empty($value)) {
-                    try {
-                        $linkedUser = new Users((int) $field[MetadataEnum::Value->value]);
-                        $value = $linkedUser->userData['fullname'];
-                    } catch (ResourceNotFoundException) {
-                        $value = _('User could not be found.');
-                    }
-                }
-                // special case: type:compounds (displays the name and CAS number if available)
-                elseif ($metadataType === ApiEndpoint::Compounds->value && !empty($value)) {
-                    $id = (int) ($field[MetadataEnum::Value->value] ?? 0);
-                    $value = sprintf(
-                        '<span %s data-id="%d" data-endpoint="%s">%s</span>',
-                        $id !== 0 ? 'data-replace-with-title="true"' : '',
-                        $id,
-                        ApiEndpoint::Compounds->value,
-                        Tools::eLabHtmlspecialchars($value),
-                    );
-                }
-                // multi select will be an array of options
-                elseif (is_array($value)) {
-                    $html = '';
-                    foreach ($value as $option) {
-                        $html .= sprintf('<p>%s</p>', Tools::eLabHtmlspecialchars($option));
-                    }
-                    $value = $html;
-                } else {
-                    $value = Tools::eLabHtmlspecialchars($value);
-                }
-
                 $unit = '';
                 if (!empty($field['unit'])) {
                     // a space before the unit so if there are no units we don't have a trailing space
                     $unit = ' ' . Tools::eLabHtmlspecialchars($field['unit']);
+                }
+
+                if (is_array($value)) {
+                    $html = '';
+                    $valueLabels = $field['value_labels'] ?? array();
+                    foreach (array_values($value) as $index => $item) {
+                        $label = '';
+                        if (isset($valueLabels[$index]) && is_string($valueLabels[$index]) && $valueLabels[$index] !== '') {
+                            $label = sprintf(
+                                '<span class="badge badge-pill badge-light">%s</span><br>',
+                                Tools::eLabHtmlspecialchars($valueLabels[$index]),
+                            );
+                        }
+                        $html .= sprintf(
+                            '<p>%s%s%s</p>',
+                            $label,
+                            self::formatMetadataValue($metadataType, $item, $newTab),
+                            $unit,
+                        );
+                    }
+                    $value = $html;
+                    // the unit was rendered once for each value above
+                    $unit = '';
+                } else {
+                    $value = self::formatMetadataValue($metadataType, $value, $newTab);
                 }
 
                 $final .= sprintf(
@@ -208,6 +191,8 @@ final class TwigFilters
             $depth ??= 0;
             if (is_array($value)) {
                 $value = self::array2String($value, $depth + 1);
+            } else {
+                $value = Tools::eLabHtmlspecialchars((string) $value);
             }
             $str .= '<details style="--depth: ' . $depth . '"><summary>' . $key . '</summary>' . $value . '</details>';
         }
@@ -217,11 +202,76 @@ final class TwigFilters
     public static function any2string(string|array|null $input): string
     {
         if (is_string($input)) {
-            return $input;
+            return Tools::eLabHtmlspecialchars($input);
         }
         if (is_array($input)) {
             return self::array2String($input);
         }
         return '';
+    }
+
+    private static function formatMetadataValue(string $metadataType, mixed $value, string $newTab): string
+    {
+        $value = (string) $value;
+
+        if ($metadataType === 'checkbox') {
+            $checked = $value === 'on' ? ' checked="checked"' : '';
+            return '<input class="d-block" disabled type="checkbox"' . $checked . '>';
+        }
+        if ($metadataType === 'text') {
+            return nl2br(Tools::eLabHtmlspecialchars($value));
+        }
+        if ($metadataType === 'url') {
+            return sprintf(
+                '<a href="%1$s"%2$s>%1$s</a>',
+                Tools::eLabHtmlspecialchars($value),
+                $newTab,
+            );
+        }
+        if ($metadataType === 'email') {
+            return sprintf(
+                '<a href="mailto:%1$s">%1$s</a>',
+                Tools::eLabHtmlspecialchars($value),
+            );
+        }
+        if (in_array($metadataType, array(EntityType::Experiments->value, EntityType::Items->value), true)) {
+            $id = (int) $value;
+            $page = $metadataType === EntityType::Items->value ? EntityType::Items->toPage() : EntityType::Experiments->toPage();
+            return sprintf(
+                '<a href="/%s?mode=view&amp;id=%d"%s><span %s data-id="%d" data-endpoint="%s">%s</span></a>',
+                $page,
+                $id,
+                $newTab,
+                $id !== 0 ? 'data-replace-with-title="true"' : '',
+                $id,
+                $metadataType,
+                Tools::eLabHtmlspecialchars($value),
+            );
+        }
+        if ($metadataType === 'users' && $value !== '') {
+            try {
+                $linkedUser = new Users((int) $value);
+                $displayName = trim((string) ($linkedUser->userData['fullname'] ?? ''));
+                if ($displayName === '') {
+                    $displayName = (string) ($linkedUser->userData['email'] ?? $linkedUser->userData['userid'] ?? $value);
+                }
+
+                return $displayName;
+            } catch (ResourceNotFoundException) {
+                return _('User could not be found.');
+            }
+        }
+        if ($metadataType === ApiEndpoint::Compounds->value && $value !== '') {
+            $id = (int) $value;
+            return sprintf(
+                '<span %s data-id="%d" data-endpoint="%s">%s</span>',
+                $id !== 0 ? 'data-replace-with-title="true"' : '',
+                $id,
+                ApiEndpoint::Compounds->value,
+                Tools::eLabHtmlspecialchars($value),
+            );
+        }
+
+        return Tools::eLabHtmlspecialchars($value);
     }
 }

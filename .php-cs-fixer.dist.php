@@ -15,12 +15,12 @@ use PhpCsFixer\Runner\Parallel\ParallelConfigFactory;
 $finder = Finder::create()
     ->name('/\.php|console|init|\.php.dist$/')
     ->exclude('_output')
-    ->exclude('_support')
     ->notPath('Services/AdvancedSearchQuery/Grammar/Parser.php')
     ->in(['bin', 'src', 'tests', 'web'])
 ;
 
 return (new Config())
+    ->setCacheFile('/var/cache/elabftw/php/.php-cs-fixer.cache')
     ->setRules(array(
         '@PER-CS2x0' => true,
         '@PHP8x3Migration' => true,
@@ -60,6 +60,11 @@ return (new Config())
             'import_classes' => true,
             'import_functions' => true,
             'import_constants' => true,
+        ],
+        'native_function_invocation' => [
+            'include' => ['@internal'],
+            'scope' => 'namespaced',
+            'strict' => true,
         ],
     ))
     ->setFinder($finder)

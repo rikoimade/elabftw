@@ -40,10 +40,6 @@ final class DatabaseCleaner implements CleanerInterface
         $this->findOrphans('experiments', 'users', 'userid', 'userid');
         $this->findOrphans('experiments_comments', 'experiments', 'item_id');
         $this->findOrphans('experiments_comments', 'users', 'userid', 'userid');
-        $this->findOrphans('experiments_revisions', 'experiments', 'item_id');
-        $this->findOrphans('experiments_revisions', 'users', 'userid', 'userid');
-        $this->findOrphans('items_revisions', 'items', 'item_id');
-        $this->findOrphans('items_revisions', 'users', 'userid', 'userid');
         $this->findOrphans('experiments_steps', 'experiments', 'item_id');
         $this->findOrphans('items', 'teams', 'team');
         $this->findOrphans('items_comments', 'items', 'item_id');
@@ -78,7 +74,7 @@ final class DatabaseCleaner implements CleanerInterface
             LEFT JOIN ' . $foreignTable . ' ON (' . $table . '.' . $foreignKey . ' = ' . $foreignTable . '.' . $foreignId . ')
             WHERE ' . $foreignTable . '.' . $foreignId . ' IS NULL';
         $req = $this->Db->prepare($sql);
-        $req->execute();
+        $this->Db->execute($req);
         $res = $req->fetchAll();
         if (!empty($res)) {
             echo sprintf("Found %d rows to delete in %s\n", count($res), $table);
@@ -98,7 +94,7 @@ final class DatabaseCleaner implements CleanerInterface
         $req = $this->Db->prepare($sql);
         foreach ($results as $orphan) {
             $req->bindParam(':id', $orphan['id']);
-            $req->execute();
+            $this->Db->execute($req);
         }
     }
 }

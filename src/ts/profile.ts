@@ -7,11 +7,47 @@
  */
 import { ApiC } from './api';
 import { notify } from './notify';
-import { collectForm, reloadElements } from './misc';
+import { collectForm, permissionsSectionParams, rebuildTomSelectOptions, reloadElements, resetToDefault, TomSelect, TomSelectElement } from './misc';
 import i18next from './i18n';
 import { on } from './handlers';
+import { showModal } from './common';
+
+// populate selects for category/templates when importing csv
+const populateSelect = async (select: TomSelectElement, endpoint?: string): Promise<void> => {
+  resetToDefault(select);
+
+  // Remove previous dynamic options, but keep the placeholder option.
+  for (let i = select.options.length - 1; i >= 1; i--) {
+    select.remove(i);
+  }
+
+  if (endpoint) {
+    const entries = await ApiC.getJson(endpoint);
+
+    entries.forEach(entry => {
+      const newOption = document.createElement('option');
+      newOption.value = entry.id;
+      newOption.text = entry.title;
+      select.add(newOption);
+    });
+  }
+
+  rebuildTomSelectOptions(select, {
+    filter: option => option.value !== '',
+  });
+};
 
 if (window.location.pathname === '/profile.php') {
+  ['importSelectTemplate', 'importSelectCategory', 'importSelectOwner'].forEach(id => {
+    const select = document.getElementById(id) as HTMLSelectElement | null;
+    if (select) {
+      new TomSelect(select, {
+        plugins: ['dropdown_input', 'no_active_items', 'clear_button'],
+        placeholder: select.options[0]?.text,
+      });
+    }
+  });
+
   // we use a normal button to trigger the actual file input
   on('show-file-input', () => document.getElementById('importFileInput').click());
 
@@ -40,6 +76,25 @@ if (window.location.pathname === '/profile.php') {
     window.location.href = `/api/v2/reports?scope=compounds_history&format=csv&start=${encodeURIComponent(params['start'])}&end=${encodeURIComponent(params['end'])}`;
   });
 
+  // the permissions of a .eln are either kept or replaced by the ones of the permissions modal:
+  // the base permissions selects are only for a .csv, and a disabled select is not sent
+  const isElnImport = (): boolean => Boolean((document.getElementById('importFileInput') as HTMLInputElement).files[0]?.name.endsWith('.eln'));
+  const isElnPermissionsKept = (): boolean => (document.getElementById('importKeepPermissions') as HTMLInputElement).checked;
+  const toggleImportBasePermissions = (): void => {
+    const isEln = isElnImport();
+    const basePermissionsDiv = document.getElementById('importBasePermissionsDiv');
+    basePermissionsDiv.hidden = isEln;
+    basePermissionsDiv.querySelectorAll('select').forEach(select => {
+      select.disabled = isEln;
+    });
+  };
+  // the permissions that replace the ones of the .eln are chosen right away
+  document.getElementById('importKeepPermissions')?.addEventListener('change', () => {
+    if (!isElnPermissionsKept()) {
+      showModal('#permissionsModal');
+    }
+  });
+
   document.getElementById('importFileInput')?.addEventListener('change', async function(event) {
     const importOptionsDiv = document.getElementById('importOptionsDiv') as HTMLElement;
     const attachedFile = document.getElementById('attachedFile') as HTMLElement;
@@ -64,41 +119,51 @@ if (window.location.pathname === '/profile.php') {
     const isEln = input.files[0].name.endsWith('.eln');
     document.querySelectorAll('[data-showif="eln"]')
       .forEach((el: HTMLElement) => isEln ? el.removeAttribute('hidden') : el.hidden = true);
+    toggleImportBasePermissions();
     // we want to let the .eln file decide which kind of entry it is by default
     const targetElement = 'entityTypeRadio' + (isEln ? 'None' : 'Experiments');
-    (document.getElementById(targetElement) as HTMLInputElement).checked = true;
+    const targetRadio = document.getElementById(targetElement) as HTMLInputElement;
+    targetRadio.checked = true;
+    targetRadio.dispatchEvent(new Event('change', {bubbles: true}));
   });
 
-  // when selecting the target type, change the category listing
+  // when selecting the target type, change the category and template listings
   document.getElementById('importRadioEntityType').addEventListener('change', async function(event) {
-    const el = (event.target as HTMLInputElement);
+    const el = event.target as HTMLInputElement;
     const selectCategoryDiv = document.getElementById('selectCategoryDiv') as HTMLElement;
-    selectCategoryDiv.removeAttribute('hidden');
-    if (['items_types', 'null'].includes(el.value)) {
-      selectCategoryDiv.hidden = true;
-      return;
+    const selectTemplateDiv = document.getElementById('selectTemplateDiv') as HTMLElement;
+    const categorySelect = document.getElementById('importSelectCategory') as TomSelectElement;
+    const templateSelect = document.getElementById('importSelectTemplate') as TomSelectElement;
+
+    // template select
+    const templateTypes: Record<string, string> = {
+      experiments: 'experiments_templates',
+      items: 'items_types',
+    };
+    const templateType = templateTypes[el.value];
+    const supportsTemplate = templateType !== undefined;
+    selectTemplateDiv.hidden = !supportsTemplate;
+    templateSelect.disabled = !supportsTemplate;
+    if (supportsTemplate) {
+      templateSelect.tomselect?.enable();
+    } else {
+      templateSelect.tomselect?.disable();
     }
-    const categorySelect = document.getElementById('importSelectCategory') as HTMLSelectElement;
-    // Remove all options except the first one
-    for (let i = categorySelect.options.length - 1; i >= 1; i--) {
-      categorySelect.remove(i);
-    }
-    let entityType = el.value;
-    if (el.value === 'experiments_templates') {
-      entityType = 'experiments';
-    }
-    if (el.value === 'items') {
-      entityType = 'resources';
-    }
-    ApiC.getJson(`teams/current/${entityType}_categories`).then(categories => {
-      // Append new options
-      categories.forEach(category => {
-        const newOption = document.createElement('option');
-        newOption.value = category.id;
-        newOption.text = category.title;
-        categorySelect.add(newOption);
-      });
-    });
+    categorySelect.tomselect?.setValue('', true);
+    templateSelect.tomselect?.setValue('', true);
+    await populateSelect(templateSelect, templateType);
+
+    // categories select
+    selectCategoryDiv.hidden = el.value === '';
+    if (selectCategoryDiv.hidden) return;
+    const categoryTypes: Record<string, string> = {
+      experiments: 'experiments_categories',
+      experiments_templates: 'experiments_categories',
+      items: 'resources_categories',
+      items_types: 'resources_categories',
+    };
+    const categoryType = categoryTypes[el.value] ?? el.value;
+    await populateSelect(categorySelect, `teams/current/${categoryType}`);
   });
 
   document.getElementById('importFileForm')?.addEventListener('submit', function(event) {
@@ -116,11 +181,19 @@ if (window.location.pathname === '/profile.php') {
     const formData = new FormData(form);
     // prevent the browser from redirecting us
     formData.set('extraParam', 'noRedirect');
-    if (formData.get('entity_type') === 'null') {
+    if (!formData.get('entity_type')) {
       formData.delete('entity_type');
     }
-    if (formData.get('category') === 'null') {
+    if (!formData.get('category')) {
       formData.delete('category');
+    }
+    if (!formData.get('template')) {
+      formData.delete('template');
+    }
+    if (isElnImport() && !isElnPermissionsKept()) {
+      document.querySelectorAll<HTMLElement>('#permissionsModal .permissions-section').forEach(section => {
+        Object.entries(permissionsSectionParams(section, ['list', 'base'])).forEach(([key, value]) => formData.set(key, value));
+      });
     }
     fetch(form.action, {
       method: 'POST',

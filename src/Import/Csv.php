@@ -13,15 +13,21 @@ declare(strict_types=1);
 namespace Elabftw\Import;
 
 use DateTimeImmutable;
+use Elabftw\Enums\Action;
 use Elabftw\Enums\BasePermissions;
 use Elabftw\Enums\BodyContentType;
 use Elabftw\Enums\EntityType;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Models\AbstractEntity;
 use Elabftw\Models\Users\Users;
+use Elabftw\Params\EntityParams;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Override;
+
+use function array_key_exists;
+use function explode;
+use function in_array;
 
 /**
  * Import entries from a csv file.
@@ -30,6 +36,7 @@ final class Csv extends AbstractCsv
 {
     public function __construct(
         protected Users $requester,
+        protected Users $targetUser,
         protected UploadedFile $UploadedFile,
         protected LoggerInterface $logger,
         protected EntityType $entityType = EntityType::Items,
@@ -38,15 +45,23 @@ final class Csv extends AbstractCsv
         protected BasePermissions $canwriteBase = BasePermissions::User,
         protected string $canread = AbstractEntity::EMPTY_CAN_JSON,
         protected string $canwrite = AbstractEntity::EMPTY_CAN_JSON,
+        protected ?int $template = null,
     ) {
         parent::__construct(
             $requester,
             $UploadedFile,
+            $logger,
         );
         // we might have been forced to cast to int a null value, so bring it back to null
         if ($this->category === 0) {
             $this->category = null;
         }
+    }
+
+    #[Override]
+    public function getTargetUserid(): int
+    {
+        return $this->targetUser->getUserid();
     }
 
     /**
@@ -57,8 +72,8 @@ final class Csv extends AbstractCsv
     #[Override]
     public function import(): int
     {
-        $entity = $this->entityType->toInstance($this->requester);
-        foreach ($this->reader->getRecords() as $row) {
+        $entity = $this->entityType->toInstance($this->targetUser);
+        foreach ($this->reader->getRecords($this->getTrimmedHeader()) as $row) {
             // fail hard if no title column can be found, or we end up with a bunch of Untitled entries
             if (empty($row['title'])) {
                 throw new ImproperActionException('Could not find the title column!');
@@ -75,32 +90,51 @@ final class Csv extends AbstractCsv
             }
             $status = empty($row['status_title']) ? null : $this->getStatusId($this->entityType, $row['status_title']);
             $customId = empty($row['custom_id']) ? null : (int) $row['custom_id'];
-            $metadata = empty($row['metadata']) ? null : (string) $row['metadata'];
-            if ($metadata === null) {
-                $metadata = $this->collectMetadata($row);
-            }
+
+            $metadata = $this->getMetadataFromRow($row);
+
             $tags = empty($row['tags']) ? array() : explode(self::TAGS_SEPARATOR, $row['tags']);
             $canreadBase = empty($row['canread_base']) ? $this->canreadBase : $row['canread_base'];
             $canwriteBase = empty($row['canwrite_base']) ? $this->canwriteBase : $row['canwrite_base'];
             $canread = empty($row['canread']) ? $this->canread : $row['canread'];
             $canwrite = empty($row['canwrite']) ? $this->canwrite : $row['canwrite'];
 
-            $entity->create(
-                title: $row['title'],
-                body: $body,
-                canreadBase: $canreadBase,
-                canwriteBase: $canwriteBase,
-                canread: $canread,
-                canwrite: $canwrite,
-                contentType: BodyContentType::from((int) ($row['contentType'] ?? BodyContentType::Html->value)),
-                date: $date,
-                tags: $tags,
-                category: $category,
-                status: $status,
-                customId: $customId,
-                metadata: $metadata,
-                rating: (int) ($row['rating'] ?? 0),
-            );
+            if ($this->template !== null && in_array(
+                $this->entityType,
+                array(EntityType::Experiments, EntityType::Items),
+                true
+            )
+            ) {
+                $entityId = $entity->postAction(Action::Create, array('template' => $this->template, 'title' => $row['title'], 'metadata' => $metadata));
+                $entity->setId($entityId);
+                if ($status !== null) {
+                    $entity->update(new EntityParams('status', $status));
+                }
+                $this->processTags($entity, $tags);
+                $this->processLocation($entity, $row);
+            } else {
+                $entityId = $entity->create(
+                    title: $row['title'],
+                    body: $body,
+                    date: $date,
+                    canreadBase: $canreadBase,
+                    canwriteBase: $canwriteBase,
+                    canread: $canread,
+                    canwrite: $canwrite,
+                    tags: $tags,
+                    category: $category,
+                    status: $status,
+                    customId: $customId,
+                    metadata: $metadata,
+                    rating: (int) ($row['rating'] ?? 0),
+                    contentType: BodyContentType::from((int) ($row['contentType'] ?? BodyContentType::Html->value)),
+                );
+                $entity->setId($entityId);
+                // process inventory location after create because location links need the new resource id
+                if ($this->entityType === EntityType::Items) {
+                    $this->processLocation($entity, $row);
+                }
+            }
 
             $this->inserted++;
         }
@@ -125,6 +159,9 @@ final class Csv extends AbstractCsv
             'status_title',
             'tags',
             'title',
+            'location',
+            'quantity',
+            'unit',
         );
     }
 }

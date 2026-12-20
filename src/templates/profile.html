@@ -2,24 +2,22 @@
 
 {% block body %}
 {% include 'export-modal.html' %}
+{# the search of the permissions offers all the visible teams, not only the ones of the user #}
+{% include 'permissions-modal.html' with {context: 'import', teamsArr: visibleTeamsArr} %}
 <ul class='tabbed-menu'>
-  <li><button type='button' class='btn' data-action='switch-tab' data-tabtarget='1'>{{ 'Information'|trans }}</button></li>
-  <li><button type='button' class='btn' data-action='switch-tab' data-tabtarget='2'>{{ 'Attachments'|trans }}</button></li>
-  <li><button type='button' class='btn' data-action='switch-tab' data-tabtarget='3'>{{ 'Import'|trans }}</button></li>
-  <li><button type='button' class='btn' data-action='switch-tab' data-tabtarget='4'>{{ 'Export'|trans }}</button></li>
+  <li><button type='button' class='btn btn-transparent' data-action='switch-tab' data-tabtarget='1'>{{ 'Information'|trans }}</button></li>
+  <li><button type='button' class='btn btn-transparent' data-action='switch-tab' data-tabtarget='2'>{{ 'Attachments'|trans }}</button></li>
+  <li><button type='button' class='btn btn-transparent' data-action='switch-tab' data-tabtarget='3'>{{ 'Import'|trans }}</button></li>
+  <li><button type='button' class='btn btn-transparent' data-action='switch-tab' data-tabtarget='4'>{{ 'Export'|trans }}</button></li>
 </ul>
 
-{# loading spinner #}
-<div class='d-flex justify-content-center' id='loading-spinner'>
-  <div class='lds-dual-ring'></div>
-</div>
-
+{% include 'loading-spinner.html' %}
 
 {# TAB 1 INFORMATION #}
 <div data-tabcontent='1' hidden>
-  <h3 class='p-2 pl-3 section-title'>{{ 'Profile'|trans }}</h3>
+  <h2 class='p-2 pl-3 section-title'>{{ 'Profile'|trans }}</h2>
   <div class='pl-3 mt-2'>
-    <h4>{{ App.Users.userData.fullname }}</h4>
+    <h3>{{ App.Users.userData.fullname }}</h3>
     <p class='smallgray'>{{ App.Users.userData.email }}</p>
 
     <div class='d-flex mb-4'>
@@ -27,7 +25,7 @@
       {# TEAMS #}
       <div class='col-md-6 mr-2 box'>
         <div class='mb-4'>
-          <h5 class='d-inline mr-2'>{{ 'Teams'|trans }}</h5> <span class='counter'>{{ teamsArr|length }}</span>
+          <h4 class='d-inline mr-2'>{{ 'Teams'|trans }}</h4> <span class='counter'>{{ teamsArr|length }}</span>
         </div>
         {% for team in teamsArr %}
           <span class=''>{{ team.name }}</span>
@@ -38,7 +36,7 @@
       {# GROUPS #}
       <div class='col-md-6 box'>
         <div class='mb-4'>
-          <h5 class='d-inline mr-2'>{{ 'Groups'|trans }}</h5> <span class='counter'>{{ teamGroupsArr|length }}</span>
+          <h4 class='d-inline mr-2'>{{ 'Groups'|trans }}</h4> <span class='counter'>{{ teamGroupsArr|length }}</span>
         </div>
         {% for teamGroup in teamGroupsArr %}
           <details>
@@ -60,11 +58,11 @@
         {{ 'No statistics available yet.'|trans }}
       {% else %}
         <div class='mb-4'>
-          <h5 class='d-inline mr-2'>{% trans %}
+          <h4 class='d-inline mr-2'>{% trans %}
               Experiment
               {% plural 2 %}
               Experiments
-              {% endtrans %}</h5> <span class='counter'>{{ count }}</span>
+              {% endtrans %}</h4> <span class='counter'>{{ count }}</span>
         </div>
 
         {# TODO show register date back #}
@@ -90,88 +88,26 @@
       {% endif %}
     </div>
   </div>
+
+  <h2 class='p-2 pl-3 section-title' id='existingRors'>{{ 'Research Organization Registry (ROR)'|trans }}</h2>
+
+  <div class='mb-2' data-svelte-component='rors' data-endpoint='users/me/rors'></div>
 </div>
 
 {# TAB 2 ATTACHMENTS #}
 <div data-tabcontent='2' hidden>
-  <h3 class='p-2 pl-3 section-title' id='attachedFiles'>{{ 'Attached files'|trans }}</h3>
+  <h2 class='p-2 pl-3 section-title' id='attachedFiles'>{{ 'Attached files'|trans }}</h2>
   <div class='pl-3 mt-2'>
-    {% set currentLimit = App.Request.query.get('limit')|default(42) %}
-    {% set currentOrderBy = App.Request.query.get('order')|default('created_at') %}
-    {% set currentSort = App.Request.query.get('sort')|default('desc') %}
-    <p id='countDisplay'>{{ 'Displaying %d of %d attached files.'|trans|format(min(currentLimit, uploadsTotal), uploadsTotal) }}</p>
-    {# FILTERS #}
-    <div class='d-flex form-group form-inline'>
-      {# FILTER BY NAME #}
-      {% include 'filter-input-snippet.html' with {'target': 'attachedFilesTable'} %}
-
-      {# FILTER BY STATE #}
-      <div class="ml-2">
-        {% include 'select-state.html' with {'dataReload': 'attachedFilesTable,countDisplay'} %}
-      </div>
-
-      {# ORDER BY FILTER #}
-      {% set Orderby = enum('Elabftw\\Enums\\Orderby') %}
-      {% set byFilesize = Orderby.Filesize.value %}
-      {% set byCreated = Orderby.CreatedAt.value %}
-      {% set byFilename = Orderby.Filename.value %}
-      <select name='orderby' class='form-control ml-2' aria-label='{{ 'Order by'|trans }}'>
-        <option value='' data-action='clear'>{{ 'Order by'|trans }}</option>
-        <option data-reload='attachedFilesTable,countDisplay' data-action='insert-param-and-reload' data-target='order' value='{{ byFilesize }}' {{ currentOrderBy == byFilesize ? 'selected' }}>{{ 'File size'|trans }}</option>
-        <option data-reload='attachedFilesTable,countDisplay' data-action='insert-param-and-reload' data-target='order' value='{{ byCreated }}' {{ currentOrderBy == byCreated ? 'selected' }}>{{ 'Creation date'|trans }}</option>
-        <option data-reload='attachedFilesTable,countDisplay' data-action='insert-param-and-reload' data-target='order' value='{{ byFilename }}' {{ currentOrderBy == byFilename ? 'selected' }}>{{ 'File name'|trans }}</option>
-      </select>
-
-      {# SORT FILTER #}
-      {% set sortAsc = enum('Elabftw\\Enums\\Sort').Asc.value %}
-      {% set sortDesc = enum('Elabftw\\Enums\\Sort').Desc.value %}
-      <select name='sort' class='form-control ml-2' aria-label='{{ 'Sort'|trans }}'>
-        <option value='' data-action='clear'>{{ 'Sort'|trans }}</option>
-        <option data-reload='attachedFilesTable,countDisplay' data-action='insert-param-and-reload' data-target='sort' value='{{ sortAsc }}' {{ currentSort == sortAsc ? 'selected' }}>{{ 'Asc'|trans }}</option>
-        <option data-reload='attachedFilesTable,countDisplay' data-action='insert-param-and-reload' data-target='sort' value='{{ sortDesc }}' {{ currentSort == sortDesc ? 'selected' }}>{{ 'Desc'|trans }}</option>
-      </select>
-
-      {# LIMIT NUMBER OF RESULTS #}
-      <select name='limit' class='form-control ml-2' aria-label='{{ 'Results per page'|trans }}'>
-        <option value='' data-action='clear'>{{ 'Results per page'|trans }}</option>
-        {% for option in limitOptions(75) %}
-          <option data-reload='attachedFilesTable,countDisplay' data-action='insert-param-and-reload' data-target='limit' value='{{ option }}' {{ currentLimit == option ? 'selected' }}>{{ option }}</option>
-        {% endfor %}
-        <option data-action='insert-param-and-reload' data-target='limit' value='{{ uploadsTotal }}' {{ currentLimit == uploadsTotal ? 'selected' }}>{{ 'Show all'|trans }}</option>
-      </select>
-    </div>
-
-    <div class='table-container'>
-      <table class='table' aria-describedby='attachedFiles' data-table-sort='true' id='attachmentsTable'>
-        <thead>
-          <tr>
-            <th scope='col'>{{ 'File name'|trans }}</th>
-            <th scope='col'>{{ 'Creation date'|trans }}</th>
-            <th scope='col'>{{ 'Parent entry'|trans }}</th>
-            <th scope='col'>{{ 'File size'|trans }}</th>
-          </tr>
-        </thead>
-        <tbody id='attachedFilesTable'>
-          {% for file in attachedFiles %}
-            <tr>
-              <td data-label='{{ 'File name'|trans }}'><a target='_blank' href='/api/v2/{{ file.type }}/{{ file.entity_id }}/uploads/{{ file.id }}?format=binary'>{{ file.real_name }}</a><p class='smallgray'>{{ file.comment }}</p></td>
-              <td data-label='{{ 'Creation date'|trans }}'><span class='relative-moment' title='{{ file.created_at }}'></span></td>
-              <td data-label='{{ 'Parent entry'|trans }}'><a href='{{ file.page }}.php?mode=view&id={{ file.entity_id }}{{ file.page == 'ucp' ? '&tab=3&templateid=' ~ file.entity_id }}'>{{ file.entity_title }}</a></td>
-              <td data-label='{{ 'File size'|trans }}'>{{ file.filesize|default(0)|formatBytes }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    <div id='uploads-table'></div>
   </div>
 </div>
 
 {# TAB 3 IMPORT #}
 <div data-tabcontent='3' hidden>
-  <h3 class='p-2 pl-3 section-title'>{{ 'Import'|trans }}</h3>
+  <h2 class='p-2 pl-3 section-title'>{{ 'Import'|trans }}</h2>
   <div class='pl-3 mt-2'>
     <p class='smallgrey'>
-      {{ 'You can import data from a .eln archive or a .csv file. %sSee documentation %s%s.'|trans|format("<a href='https://doc.elabftw.net/import-export.html#importing-data' target='_blank' class='external-link' rel='noopener'>", "", '</a>')|raw }}
+      {{ 'You can import data from a .eln archive or a .csv file. %sSee documentation %s%s.'|trans|format("<a href='https://doc.elabftw.net/docs/usage/import-export' target='_blank' class='external-link' rel='noopener'>", "", '</a>')|raw }}
     </p>
     <form class='form-group' id='importFileForm' enctype='multipart/form-data' action='api/v2/import' method='post' aria-label='{{ 'Import'|trans }}'>
       {{ App.Session.get('csrf')|csrf }}
@@ -192,6 +128,7 @@
 
       <div id='importOptionsDiv' hidden>
         <hr>
+        {% if App.devMode -%}<!-- [html-validate-disable-block valid-for] -->{%- endif %}
         <label for='importRadioEntityType'>{{ 'Select where the entries will be created'|trans }}</label>
         <p hidden class='smallgray' data-showif='eln'>{{ "A .eln file can contain different types of entries. You can either force them all to be of a given type, or let eLabFTW decide the types, based on the 'genre' attribute of each entry. By default, Resources will be created if no genre can be found and no type has been imposed."|trans }}</p>
         <div id='importRadioEntityType'>
@@ -213,17 +150,27 @@
               <label class='form-check-label' for='entityTypeRadioItemsTypes'>{{ 'Resources templates'|trans }}</label>
             </span>
             <span class='form-check form-check-inline'>
-              <input class='form-check-input' type='radio' name='entity_type' id='entityTypeRadioNone' value='null'>
+              <input class='form-check-input' type='radio' name='entity_type' id='entityTypeRadioNone' value=''>
               <label class='form-check-label' for='entityTypeRadioNone'>{{ 'Do not force type'|trans }}</label>
             </span>
           </span>
         </div>
 
+        <div id='selectTemplateDiv' hidden>
+          <hr>
+          {% if App.devMode -%}<!-- [html-validate-disable-block valid-for, prefer-native-element: suppress errors from tom-select] -->{%- endif %}
+          <label for='importSelectTemplate'>{{ 'Select a template'|trans }}</label>
+          <select class='form-control' id='importSelectTemplate' autocomplete='off' name='template'>
+            <option value=''>{{ 'Do not use a template'|trans }}</option>
+          </select>
+        </div>
+
         <div id='selectCategoryDiv'>
           <hr>
+          {% if App.devMode -%}<!-- [html-validate-disable-block valid-for, prefer-native-element: suppress errors from tom-select] -->{%- endif %}
           <label for='importSelectCategory'>{{ 'Select a category'|trans }}</label>
           <select class='form-control' id='importSelectCategory' autocomplete='off' name='category'>
-            <option value='null'>{{ 'Do not force a category'|trans }}</option>
+            <option value=''>{{ 'Do not force a category'|trans }}</option>
             {% for cat in experimentsCategoryArr %}
               <option value='{{ cat.id }}'>{{ cat.title }}</option>
             {% endfor %}
@@ -233,6 +180,7 @@
         {# if we are admin we can select the owner #}
         {% if App.Users.isAdmin %}
           <hr>
+          {% if App.devMode -%}<!-- [html-validate-disable-block valid-for, prefer-native-element: suppress errors from tom-select] -->{%- endif %}
           <label for='importSelectOwner'>{{ 'Select owner of imported elements'|trans }}</label>
           <select class='form-control' id='importSelectOwner' autocomplete='off' name='owner'>
             {% for user in usersArr %}
@@ -244,24 +192,34 @@
         {% endif %}
 
         <hr>
-        <label for='importModalCanread'>{{ 'Set read permissions'|trans }}</label>
-        <select class='form-control' id='importModalCanread' autocomplete='off' name='canread_base'>
-          {% for key, value in visibilityArr %}
-            <option value='{{ key }}'
-            {{ 30 == key ? ' selected' }}
-            >{{ value|trans }}</option>
-            {% endfor %}
-        </select>
+        <div hidden data-showif='eln'>
+          <div class='form-check'>
+            <input class='form-check-input' checked type='checkbox' id='importKeepPermissions' autocomplete='off'>
+            <label class='form-check-label' for='importKeepPermissions'>{{ 'Keep the original permissions'|trans }}</label>
+          </div>
+          <p class='smallgray'>{{ 'Permissions of the exported entries, including the access given to users, teams and groups that exist on this instance.'|trans }}</p>
+        </div>
+        {# only for a .csv: the permissions of a .eln are set in the permissions modal #}
+        <div id='importBasePermissionsDiv'>
+          <label for='importModalCanread'>{{ 'Set read permissions'|trans }}</label>
+          <select class='form-control' id='importModalCanread' autocomplete='off' name='canread_base'>
+            {% for key, value in visibilityArr %}
+              <option value='{{ key }}'
+              {{ 30 == key ? ' selected' }}
+              >{{ value|trans }}</option>
+              {% endfor %}
+          </select>
 
-        <hr>
-        <label for='importModalCanwrite'>{{ 'Set write permissions'|trans }}</label>
-        <select class='form-control' id='importModalCanwrite' autocomplete='off' name='canwrite_base'>
-          {% for key, value in visibilityArr %}
-            <option value='{{ key }}'
-            {{ 20 == key ? ' selected' }}
-            >{{ value|trans }}</option>
-          {% endfor %}
-        </select>
+          <hr>
+          <label for='importModalCanwrite'>{{ 'Set write permissions'|trans }}</label>
+          <select class='form-control' id='importModalCanwrite' autocomplete='off' name='canwrite_base'>
+            {% for key, value in visibilityArr %}
+              <option value='{{ key }}'
+              {{ 20 == key ? ' selected' }}
+              >{{ value|trans }}</option>
+            {% endfor %}
+          </select>
+        </div>
 
         <hr>
         <div class='mt-2'>
@@ -275,28 +233,28 @@
 
 {# TAB 4 EXPORT #}
 <div data-tabcontent='4' hidden>
-  <h3 class='p-2 pl-3 section-title'>{{ 'Export'|trans }}</h3>
+  <h2 class='p-2 pl-3 section-title'>{{ 'Export'|trans }}</h2>
   <div class='pl-3 mt-2'>
     <p class='smallgrey'>{{ 'This page allows you to export your data in different formats.'|trans }}</p>
     <div class='mb-4 d-flex flex-row'>
       <button type='button' class='btn btn-primary' data-action='toggle-modal' data-target='exportModal'>{{ 'Create new export'|trans }}</button>
     </div>
 
-    <h4 id='exportedFiles'>{{ 'Exported files'|trans }}</h4>
+    <h3 id='exportedFiles'>{{ 'Exported files'|trans }}</h3>
     {# Refresh button #}
     <div class='text-center'>
-      <button type='button' aria-label='{{ 'Refresh'|trans }}' class='btn btn-secondary btn-sm mb-2' data-action='reload-on-click' data-target='exportedFilesTable'><i class='fas fa-rotate color-white mr-1'></i>{{ 'Refresh'|trans }}</button>
+      <button type='button' aria-label='{{ 'Refresh'|trans }}' class='btn btn-secondary btn-sm mb-2' data-action='reload-on-click' data-target='exportedFilesTable'><i class='fas fa-rotate mr-1'></i>{{ 'Refresh'|trans }}</button>
     </div>
     <ul class='list-group' id='exportedFilesTable'>
       {% for file in exportedFiles %}
         <li class='list-group-item py-3 px-2 m-1'>
           <span class='d-flex flew-wrap'>
             <span>
-              <button type='button' class='btn p-2 hl-hover-gray lh-normal border-0 my-n2 mr-2' data-toggle-target='showMoreDiv_{{ file.id }}' data-action='toggle-next' data-opened-icon='fa-square-minus' data-closed-icon='fa-square-plus' title='{{ 'Show more'|trans }}' aria-label='{{ 'Show more'|trans }}'><i class='fas fa-square-plus fa-fw link-like'></i></button>
+              <button type='button' class='btn btn-ghost border-0 mr-2' data-toggle-target='showMoreDiv_{{ file.id }}' data-action='toggle-next' data-opened-icon='fa-square-minus' data-closed-icon='fa-square-plus' title='{{ 'Show more'|trans }}' aria-label='{{ 'Show more'|trans }}'><i class='fas fa-square-plus fa-fw link-like'></i></button>
               <span class='state-indicator' data-state='{{ file.state }}' data-id='{{ file.id }}'>●</span>
               {% if file.real_name %}
-                <a title='{{ 'Download'|trans }}' class='rounded hl-hover-gray p-1' target='_blank' href='/api/v2/exports/{{ file.id }}?format=binary'>
-                  {{ file.real_name }} <span class='smallgray'>{{ file.filesize|default(0)|formatBytes }}</span>
+                <a title='{{ 'Download'|trans }}' target='_blank' href='/api/v2/exports/{{ file.id }}?format=binary' class='btn btn-ghost'>
+                  {{ file.real_name }} <span class='small'>{{ file.filesize|default(0)|formatBytes }}</span>
                 </a>
                 <span class='smallgray relative-moment ml-1' title='{{ file.created_at }}'></span>
               {% else %}
@@ -309,7 +267,7 @@
               {% if file.json %}<span class='p-1 rounded smallgray border'>{{ 'JSON'|trans|upper }}</span>{% endif %}
               </span>
             </span>
-          <button type='button' class='btn p-2 hl-hover-gray lh-normal border-0 my-n2 ml-auto' data-action='destroy-export' title='{{ 'Delete'|trans }}' aria-label='{{ 'Delete'|trans }}' data-id='{{ file.id }}'><i class='fas fa-trash-alt fa-fw'></i></button>
+          <button type='button' class='btn btn-danger-ghost border-0 ml-auto' data-action='destroy-export' title='{{ 'Delete'|trans }}' aria-label='{{ 'Delete'|trans }}' data-id='{{ file.id }}'><i class='fas fa-trash-alt fa-fw'></i></button>
           </span>
           {# SHOW MORE #}
           <div id='showMoreDiv_{{ file.id }}' class='mt-2' hidden>
@@ -331,9 +289,9 @@
     </ul>
   </div>
 
-  <h3 class='p-2 pl-3 section-title' id='compoundsUsageTitle'>{{ 'Compounds usage'|trans }}</h3>
+  <h2 class='p-2 pl-3 section-title' id='compoundsUsageTitle'>{{ 'Compounds usage'|trans }}</h2>
   <div class='pl-3 mt-2'>
-    <p class='smallgrey'>{{ 'Generate a CSV export of all compounds linked to experiments you own over a period of time.'|trans }}</p>
+    <p class='smallgrey'>{{ 'Generate a CSV export of all compounds used in experiments you own over a period of time: linked to them directly or through a resource, or used in their reactions, with quantities and hazards.'|trans }}</p>
     <form id='compoundsHistoryForm' aria-labelledby='compoundsUsageTitle'>
       <div class='row'>
         <div class='col-md-6'>

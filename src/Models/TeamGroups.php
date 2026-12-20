@@ -14,8 +14,7 @@ namespace Elabftw\Models;
 
 use Elabftw\Enums\Action;
 use Elabftw\Enums\EntityType;
-use Elabftw\Enums\Scope;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Models\Users\Users;
@@ -24,11 +23,16 @@ use Elabftw\Services\Filter;
 use Elabftw\Traits\SetIdTrait;
 use Override;
 use PDO;
+use PDOStatement;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function json_decode;
 use function trim;
 use function sprintf;
+use function _;
+use function implode;
 
 /**
  * Everything related to the team groups
@@ -47,7 +51,7 @@ final class TeamGroups extends AbstractRest
     public function postAction(Action $action, array $reqBody): int
     {
         if (!$this->Users->isAdmin) {
-            throw new IllegalActionException();
+            throw new ForbiddenException();
         }
         return $this->create($reqBody['name'] ?? _('Untitled'));
     }
@@ -110,46 +114,16 @@ final class TeamGroups extends AbstractRest
         return $groups;
     }
 
-    public function readAllUser(): array
-    {
-        $sql = 'SELECT tg.id, tg.name, teams.name AS team_name
-            FROM team_groups AS tg
-            LEFT JOIN users2team_groups AS utg ON tg.id = utg.groupid
-            LEFT JOIN teams ON (tg.team = teams.id)
-            WHERE utg.userid = :userid ORDER BY teams.name, tg.name ASC';
-        $req = $this->Db->prepare($sql);
-        $req->bindParam(':userid', $this->Users->userData['userid'], PDO::PARAM_INT);
-        $this->Db->execute($req);
-        return $req->fetchAll();
-    }
-
-    public function readAllTeam(): array
-    {
-        $sql = 'SELECT team_groups.id, team_groups.name, teams.name AS team_name
-            FROM team_groups LEFT JOIN teams ON (team_groups.team = teams.id) WHERE team_groups.team = :team ORDER BY teams.name, team_groups.name ASC';
-        $req = $this->Db->prepare($sql);
-        $req->bindParam(':team', $this->Users->userData['team'], PDO::PARAM_INT);
-        $this->Db->execute($req);
-        return $req->fetchAll();
-    }
-
     public function readAllEverything(): array
     {
-        $sql = 'SELECT team_groups.id, team_groups.name, teams.name AS team_name
-            FROM team_groups LEFT JOIN teams ON (team_groups.team = teams.id) ORDER BY teams.name, team_groups.name ASC';
+        $sql = 'SELECT team_groups.id, team_groups.name, team_groups.team, teams.name AS team_name
+            FROM team_groups LEFT JOIN teams ON (team_groups.team = teams.id)
+            WHERE 1 = 1' . $this->getVisibilitySql() . '
+            ORDER BY teams.name, team_groups.name ASC';
         $req = $this->Db->prepare($sql);
+        $this->bindVisibility($req);
         $this->Db->execute($req);
         return $req->fetchAll();
-    }
-
-    public function readScopedTeamgroups(): array
-    {
-        $scope = Scope::from($this->Users->userData['scope_teamgroups']);
-        return match ($scope) {
-            Scope::User => $this->readAllUser(),
-            Scope::Team => $this->readAllTeam(),
-            Scope::Everything => $this->readAllEverything(),
-        };
     }
 
     /**
@@ -158,22 +132,33 @@ final class TeamGroups extends AbstractRest
     #[Override]
     public function readOne(): array
     {
-        $sql = 'SELECT * FROM team_groups WHERE id = :id';
+        $sql = 'SELECT team_groups.* FROM team_groups
+            LEFT JOIN teams ON (team_groups.team = teams.id)
+            WHERE team_groups.id = :id' . $this->getVisibilitySql();
         $req = $this->Db->prepare($sql);
         $req->bindParam(':id', $this->id, PDO::PARAM_INT);
+        $this->bindVisibility($req);
         $this->Db->execute($req);
 
         return $this->Db->fetch($req);
     }
 
+    /**
+     * Resolve team group ids (from a permissions json) into names for display
+     * Only groups the requester can know about are resolved, see getVisibilitySql()
+     */
     public function readNamesFromIds(array $idArr): array
     {
-        if (empty($idArr)) {
+        $onlyIds = array_values(array_filter(array_map('intval', $idArr), fn(int $id): bool => $id > 0));
+        if (empty($onlyIds)) {
             return array();
         }
-        $onlyIds = array_map('intval', $idArr);
-        $sql = 'SELECT team_groups.name FROM team_groups WHERE id IN (' . implode(',', $onlyIds) . ') ORDER BY name ASC';
+        $sql = 'SELECT team_groups.id, team_groups.name, team_groups.team, teams.name AS team_name FROM team_groups
+            LEFT JOIN teams ON (team_groups.team = teams.id)
+            WHERE team_groups.id IN (' . implode(',', $onlyIds) . ')' . $this->getVisibilitySql() . '
+            ORDER BY team_groups.name ASC';
         $req = $this->Db->prepare($sql);
+        $this->bindVisibility($req);
         $this->Db->execute($req);
 
         return $req->fetchAll();
@@ -200,7 +185,7 @@ final class TeamGroups extends AbstractRest
     }
 
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
         $this->canWriteOrExplode();
 
@@ -321,6 +306,29 @@ final class TeamGroups extends AbstractRest
         return $this->readOne();
     }
 
+    /**
+     * Restrict team_groups (joined with teams) to the ones the requester can know about:
+     * groups of a visible team, groups of a team the requester is part of, and groups the requester is a member of.
+     * Without this, groups of hidden teams (and the name of these teams) are disclosed to anyone.
+     */
+    private function getVisibilitySql(): string
+    {
+        if ($this->Users->isSysadmin()) {
+            return '';
+        }
+        return ' AND (teams.visible = 1
+            OR team_groups.team IN (SELECT users2teams.teams_id FROM users2teams WHERE users2teams.users_id = :visibility_userid)
+            OR team_groups.id IN (SELECT users2team_groups.groupid FROM users2team_groups WHERE users2team_groups.userid = :visibility_userid))';
+    }
+
+    private function bindVisibility(PDOStatement $req): void
+    {
+        if ($this->Users->isSysadmin()) {
+            return;
+        }
+        $req->bindValue(':visibility_userid', (int) ($this->Users->userData['userid'] ?? 0), PDO::PARAM_INT);
+    }
+
     private function update(TeamGroupParams $params): bool
     {
         $sql = 'UPDATE team_groups SET name = :name WHERE id = :id AND team = :team';
@@ -340,7 +348,7 @@ final class TeamGroups extends AbstractRest
     {
         $teamgroup = $this->readOne();
         if (!($this->Users->isAdmin && $this->Users->userData['team'] === $teamgroup['team'])) {
-            throw new IllegalActionException();
+            throw new ForbiddenException();
         }
     }
 

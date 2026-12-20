@@ -12,10 +12,9 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
-use Elabftw\Enums\AuthType;
+use Elabftw\Enums\AuthMethod;
 use Elabftw\Enums\Classification;
 use Elabftw\Enums\PasswordComplexity;
-use Elabftw\Exceptions\AppException;
 use Elabftw\Models\ApiKeys;
 use Elabftw\Models\ExperimentsCategories;
 use Elabftw\Models\ExperimentsStatus;
@@ -25,6 +24,8 @@ use Elabftw\Models\TeamTags;
 use Elabftw\Services\MfaHelper;
 use Exception;
 use Symfony\Component\HttpFoundation\Response;
+
+use function _;
 
 /**
  * Settings for user
@@ -63,6 +64,14 @@ try {
         array(
             'designation' => _('Step deadline'),
             'setting' => 'notif_step_deadline',
+        ),
+        array(
+            'designation' => _('Booking request requiring your approval'),
+            'setting' => 'notif_booking_approval_requested',
+        ),
+        array(
+            'designation' => _('Booking request status updates'),
+            'setting' => 'notif_booking_approval_updated',
         ),
     );
 
@@ -104,12 +113,12 @@ try {
         'classificationArr' => Classification::getAssociativeArray(),
         'entityData' => $entityData,
         'itemsCategoryArr' => $itemsCategoryArr,
-        'isLocalAuth' => $App->Users->userData['auth_service'] === AuthType::Local->asService(),
+        'isLocalAuth' => $App->Users->userData['auth_service'] === AuthMethod::Local->value,
         'teamsArr' => $App->Teams->readAllVisible(),
+        'allTeamgroupsArr' => $TeamGroups->readAllEverything(),
         'metadataGroups' => $metadataGroups,
         'mfaQRCodeImageDataUri' => $mfaQRCodeImageDataUri,
         'mfaNewSecret' => $mfaNewSecret,
-        'scopedTeamgroupsArr' => $TeamGroups->readScopedTeamgroups(),
         'notificationsSettings' => $notificationsSettings,
         'pageTitle' => _('Settings'),
         'passwordInputHelp' => $passwordComplexity->toHuman(),
@@ -120,8 +129,6 @@ try {
         'usersArr' => $App->Users->readAllActiveFromTeam(),
     );
     $Response->setContent($App->render($template, $renderArr));
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

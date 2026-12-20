@@ -3,7 +3,7 @@
 version: 2.1
 # code coverage orb
 orbs:
-  codecov: codecov/codecov@5.4.3
+  codecov: codecov/codecov@6.0.0
 # split the jobs to run back_end tests and front e2e tests after db setup
 executors:
   elab-executor:
@@ -15,10 +15,6 @@ executors:
     docker:
       - image: cimg/base:current
     resource_class: large
-      # ignore login credentials for now
-      #  auth:
-      #    username: nicolascarpi
-      #    password: $DOCKERHUB_PULL_TOKEN
     environment:
       DOCKER_BUILDKIT: 1
       BUILDKIT_PROGRESS: plain
@@ -33,247 +29,341 @@ commands:
       - run:
           name: Populate the database
           command: |
-            sed -i 's/elab.local:3148/elabtmp/g' src/tools/populate-config.yml.dist
-            docker exec -it elabtmp bin/init db:populate src/tools/populate-config.yml.dist -y --fast
+            docker exec elabtmp bin/init db:populate src/tools/populate-config.yml.dist -y --fast
 
-  fix_permissions:
-    description: Fix the permissions after populating database
+  build_image:
     steps:
       - run:
-          name: Fix permissions
+          name: Build image
+          # we use the SHA1 as build tag to make sure we don't use stale images in the build cascade
           command: |
-            docker exec -it elabtmp mkdir -p cache/purifier/{HTML,CSS,URI} cache/{elab,mpdf,twig}
-            docker exec -it elabtmp chown -R nginx:nginx cache
-            docker exec -it elabtmp chmod -R 777 cache
-            docker exec -it elabtmp chmod -R 777 tests/_output
-            docker exec -it elabtmp chown -R nginx:nginx uploads
-            docker exec -it elabtmp chmod -R 777 uploads
+            docker build \
+              -t "elabftw/elabimg:ci-${CIRCLE_SHA1}" \
+              --build-arg BUILD_ALL=0 \
+              -f containers/elabimg/Dockerfile .
+            docker build \
+              -t "elabftw/elabdev:ci-${CIRCLE_SHA1}" \
+              --build-arg "ELABIMG_BASE=elabftw/elabimg:ci-${CIRCLE_SHA1}" \
+              -f containers/elabdev/Dockerfile .
+            docker build \
+              -t "elabftw/elabtmp:ci-${CIRCLE_SHA1}" \
+              --build-arg "ELABIMG_TAG=ci-${CIRCLE_SHA1}" \
+              -f containers/elabtmp/Dockerfile .
+            docker build \
+              -t "elabftw/circleci:ci-${CIRCLE_SHA1}" \
+              --build-arg "ELABTMP_TAG=ci-${CIRCLE_SHA1}" \
+              -f containers/circleci/Dockerfile .
 
-  build_elabtmp:
+  load_image:
     steps:
       - run:
-          name: Build elabtmp image
-          command: |
-            docker build -t elabtmp -f tests/elabtmp.Dockerfile .
-            docker build -t elabtmp -f tests/circleci.Dockerfile .
-            printf "ELABFTW_USER=nginx\nELABFTW_GROUP=nginx\nELABFTW_USERID=101\nELABFTW_GROUPID=101\n" > tests/elabftw-user.env
+          name: Load image
+          command: docker image load -i /tmp/elabftw-circleci.tar
 
-  build_cypress:
+  start_container:
     steps:
       - run:
-          name: Build elab-cypress image
-          command: |
-            sed -i 's/elab.local:3148/elabtmp/g' cypress.config.ts
-            docker build -t elab-cypress -f tests/elab-cypress.Dockerfile .
-
-  start_elabtmp:
-    steps:
-      - run:
-          name: Start elabtmp container
-          command: docker compose -f tests/elabtmp-compose.yml up -d
+          name: Start container
+          command: docker compose -f containers/circleci/docker-compose.yml up -d --no-build --wait --wait-timeout 120
 
   start_mysql:
     steps:
       - run:
           name: Start mysql container
-          command: docker compose -f tests/mysql-compose.yml up -d
+          command: docker compose -f containers/mysqltmp/docker-compose.yml up -d --wait --wait-timeout 120
 
   start_cypress:
     steps:
       - run:
           name: Start cypress container
-          command: docker compose -f tests/cypress-compose.yml up -d
+          command: docker compose -f containers/cypress/docker-compose.yml up -d --no-build
 
-  install_js_php_dependencies:
+  copy_cypress_tests:
     steps:
       - run:
-          name: Build JS
+          name: Copy Cypress tests
           command: |
-            docker exec -it elabtmp yarn install
-            docker exec -it elabtmp yarn buildall:ci
-      - run:
-          name: Composer install
-          command: docker exec -it elabtmp composer install
+            docker cp cypress.config.ts elab-cypress:/home/node/cypress.config.ts
+            docker cp tsconfig.json elab-cypress:/home/node/tsconfig.json
+            docker cp tests/cypress/. elab-cypress:/home/node/tests/cypress/
+            docker cp tests/_data/. elab-cypress:/home/node/tests/_data/
+            tar -cf - src/ts/Autocomplete.class.ts web/*.php | docker exec -i -u root elab-cypress tar -C /home/node -xf -
+            docker exec -u root elab-cypress chown -R node:node /home/node/tests
+
 jobs:
-  setup:
+  build_elabtmp_image:
     executor: elab-executor
     working_directory: ~/elabftw/elabftw
-    shell: /bin/bash --login
     steps:
       - checkout
       - setup_remote_docker:
           version: docker27
+          docker_layer_caching: true
+      - build_image
+      - run:
+          name: Export image
+          command: docker image save -o /tmp/elabftw-circleci.tar "elabftw/circleci:ci-${CIRCLE_SHA1}"
       - persist_to_workspace:
-          root: .
+          root: /tmp
           paths:
-            - tests/
-            - cypress/
-            - cypress.config.ts
-            - src/
+            - elabftw-circleci.tar
 
   code_linters:
     executor: elab-executor
     parallelism: 6
     working_directory: ~/elabftw/elabftw
-    shell: /bin/bash --login
     steps:
       - checkout
       - setup_remote_docker:
           version: docker27
       - attach_workspace:
-          at: .
-      - build_elabtmp
-      - start_elabtmp
-      - install_js_php_dependencies
+          at: /tmp
+      - load_image
+      - start_container
       - run:
           name: Run SCSS linter
           command: |
             if [ "$CIRCLE_NODE_INDEX" -eq "0" ]; then
-              docker exec -it elabtmp yarn csslint
+              docker exec elabtmp yarn csslint
             fi
       - run:
           name: Run Javascript linter
           command: |
             if [ "$CIRCLE_NODE_INDEX" -eq "1" ]; then
-              docker exec -it elabtmp yarn jslint
+              docker exec elabtmp yarn jslint
             fi
       - run:
           name: Run PHP-CS-Fixer
           command: |
             if [ "$CIRCLE_NODE_INDEX" -eq "2" ]; then
-              docker exec -it elabtmp yarn phpcs-dry
+              docker exec elabtmp yarn phpcs-dry
             fi
       - run:
           name: Run Twig linter
           command: |
             if [ "$CIRCLE_NODE_INDEX" -eq "3" ]; then
-              docker exec -it elabtmp yarn twigcs
+              docker exec elabtmp yarn twigcs
             fi
       - run:
           name: Run PSALM
           command: |
             if [ "$CIRCLE_NODE_INDEX" -eq "4" ]; then
-              docker exec -it elabtmp yarn psalm
+              docker exec elabtmp yarn psalm
             fi
       - run:
           name: Run PHPStan
           command: |
             if [ "$CIRCLE_NODE_INDEX" -eq "5" ]; then
-              docker exec -it elabtmp yarn phpstan
+              docker exec elabtmp yarn phpstan
             fi
 
   php_unit_tests:
     executor: elab-executor
     working_directory: ~/elabftw/elabftw
-    shell: /bin/bash --login
     steps:
       - checkout
       - setup_remote_docker:
           version: docker27
       - attach_workspace:
-          at: .
-      - build_elabtmp
-      - start_elabtmp
+          at: /tmp
+      - load_image
+      - start_container
       - start_mysql
-      - install_js_php_dependencies
       - populate_db
-      - fix_permissions
       - run:
-          name: Run unit and apiv2 tests
-          command: docker exec -it elabtmp php vendor/bin/codecept run --skip cypress --coverage --coverage-xml --coverage-html
-      - run:
-          name: Extract coverage report
-          command: docker cp elabtmp:/elabftw/tests/_output/coverage.xml .
-      - run:
-          name: Extract coverage HTML report
-          command: docker cp elabtmp:/elabftw/tests/_output/coverage coverage-html
-      - run:
-          name: Generate the php documentation
-          # Note:  --setting=graphs.enabled=true has been removed because the graphs are too large
-          command: docker exec -it elabtmp ./phpdoc -i ./cache -i ./uploads -d ./src/ -t phpdoc-html
-      - run:
-          name: Extract the php documentation
-          command: docker cp elabtmp:/elabftw/phpdoc-html phpdoc-html
-      - store_artifacts:
-          path: phpdoc-html
-          destination: phpdoc-html
+          name: Run unit tests with coverage
+          command: |
+            docker exec elabtmp php vendor/bin/phpunit \
+              --coverage-text \
+              --only-summary-for-coverage-text \
+              --coverage-clover tests/_output/coverage.xml \
+              --coverage-html tests/_output/coverage
+
+            docker exec elabtmp test -f /elabftw/tests/_output/coverage.xml
+            docker exec elabtmp \
+              tar -C /elabftw/tests/_output -cf - coverage.xml coverage \
+              | tar -xf -
+
+            mv coverage coverage-html
       - store_artifacts:
           path: coverage-html
           destination: coverage-html
       - codecov/upload
 
   cypress_e2e_tests:
+    parameters:
+      browser:
+        type: string
     executor: elab-executor
-    parallelism: 3
+    parallelism: 8
     working_directory: ~/elabftw/elabftw
-    shell: /bin/bash --login
     steps:
       - checkout
       - setup_remote_docker:
           version: docker27
       - attach_workspace:
-          at: .
-      - build_elabtmp
-      - build_cypress
-      - start_elabtmp
+          at: /tmp
+      - load_image
+      - start_container
       - start_mysql
       - start_cypress
-      - install_js_php_dependencies
+      - copy_cypress_tests
       - populate_db
-      - fix_permissions
       - run:
           name: Create folders
-          command: mkdir -p cypress/{screenshots,videos}
-      # commented out because it stays stuck on Import tab on profile page
-      #- run:
-      #    name: Run Cypress e2e tests on Firefox
-      #    command: |
-      #      if [ "$CIRCLE_NODE_INDEX" -eq "0" ]; then
-      #        docker exec -it elab-cypress cypress run --browser firefox
-      #      fi
+          command: mkdir -p cypress/{screenshots,videos} test_results
+
       - run:
-          name: Run Cypress e2e tests on Chrome
+          name: Run Cypress on << parameters.browser >>
           command: |
-            if [ "$CIRCLE_NODE_INDEX" -eq "0" ]; then
-              docker exec -it elab-cypress cypress run --browser chrome
-            fi
+            SPECS=$(
+              find tests/cypress/integration -type f \
+                \( -name '*.cy.js' -o -name '*.cy.jsx' -o -name '*.cy.ts' -o -name '*.cy.tsx' \) \
+                ! -name 'translations.cy.ts' \
+                | sort \
+                | circleci tests split --split-by=timings --timings-type=filename \
+                | paste -sd, -
+            )
+
+            docker exec elab-cypress cypress run \
+              --browser << parameters.browser >> \
+              --spec "$SPECS" \
+              --config baseUrl=https://elabtmp:8080 \
+              --reporter cypress-circleci-reporter \
+              --reporter-options 'resultsDir=/home/node/test_results/cypress,resultFileName=cypress-[hash]'
+
       - run:
-          name: Run Cypress e2e tests on Electron
-          command: |
-            if [ "$CIRCLE_NODE_INDEX" -eq "1" ]; then
-              docker exec -it elab-cypress cypress run --browser electron
-            fi
-      - run:
-          name: Run Cypress e2e tests on Edge
-          command: |
-            if [ "$CIRCLE_NODE_INDEX" -eq "2" ]; then
-              docker exec -it elab-cypress cypress run --browser edge
-            fi
+          name: Extract Cypress test results
+          command: docker cp elab-cypress:/home/node/test_results/. test_results
+          when: always
+
+      - store_test_results:
+          path: test_results
+          when: always
+
       - run:
           name: Extract cypress screenshots and videos in case it is enabled again to debug a faulty run
           command: |
             docker cp elab-cypress:/home/node/tests/cypress/screenshots/. cypress/screenshots
             docker cp elab-cypress:/home/node/tests/cypress/videos/. cypress/videos
+          when: always
+
       - store_artifacts:
           path: cypress
           destination: cypress
 
+  cypress_translation_tests:
+    parameters:
+      language:
+        type: string
+    executor: elab-executor
+    working_directory: ~/elabftw/elabftw
+    steps:
+      - checkout
+      - setup_remote_docker:
+          version: docker27
+      - attach_workspace:
+          at: /tmp
+      - load_image
+      - start_container
+      - start_mysql
+      - start_cypress
+      - copy_cypress_tests
+      - populate_db
+      - run:
+          name: Create folders
+          command: mkdir -p cypress/{screenshots,videos} test_results
+
+      - run:
+          name: Run Cypress translations for << parameters.language >>
+          command: |
+            docker exec elab-cypress cypress run \
+              --browser chrome \
+              --spec tests/cypress/integration/translations.cy.ts \
+              --env translationLanguage=<< parameters.language >> \
+              --config baseUrl=https://elabtmp:8080 \
+              --reporter cypress-circleci-reporter \
+              --reporter-options 'resultsDir=/home/node/test_results/cypress,resultFileName=cypress-[hash]'
+
+      - run:
+          name: Extract Cypress test results
+          command: docker cp elab-cypress:/home/node/test_results/. test_results
+          when: always
+
+      - store_test_results:
+          path: test_results
+          when: always
+
+      - run:
+          name: Extract cypress screenshots and videos in case it is enabled again to debug a faulty run
+          command: |
+            docker cp elab-cypress:/home/node/tests/cypress/screenshots/. cypress/screenshots
+            docker cp elab-cypress:/home/node/tests/cypress/videos/. cypress/videos
+          when: always
+
+      - store_artifacts:
+          path: cypress
+          destination: cypress
 workflows:
   version: 2
   build_and_test:
     jobs:
-      - setup:
-          filters:
-            branches:
-              ignore:
-                - demo
-                - ird
+      - build_elabtmp_image
       - code_linters:
           requires:
-            - setup
+            - build_elabtmp_image
       - php_unit_tests:
           requires:
-            - setup
+            - build_elabtmp_image
       - cypress_e2e_tests:
           requires:
-            - setup
+            - build_elabtmp_image
+          matrix:
+            parameters:
+              browser:
+                - firefox
+                - chrome
+
+  weekly_translation_tests:
+    triggers:
+      - schedule:
+          cron: '0 0 * * 1'
+          filters:
+            branches:
+              only:
+                - master
+    jobs:
+      - build_elabtmp_image
+      - cypress_translation_tests:
+          requires:
+            - build_elabtmp_image
+          matrix:
+            parameters:
+              language:
+                - ca_ES
+                - cs_CZ
+                - de_DE
+                - el_GR
+                - en_GB
+                - en_US
+                - es_ES
+                - et_EE
+                - fi_FI
+                - fr_FR
+                - hr_HR
+                - id_ID
+                - it_IT
+                - ja_JP
+                - ko_KR
+                - nl_BE
+                - pl_PL
+                - pt_BR
+                - pt_PT
+                - ru_RU
+                - sk_SK
+                - sl_SI
+                - sv_SE
+                - uk_UA
+                - uz_UZ
+                - zh_CN
+                - zh_TW

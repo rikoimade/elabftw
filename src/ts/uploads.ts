@@ -9,8 +9,17 @@ import $ from 'jquery';
 import { Action as MalleAction, Malle } from '@deltablot/malle';
 import '@fancyapps/fancybox/dist/jquery.fancybox.js';
 import { Action, Model } from './interfaces';
-import { loadInSpreadsheetEditor } from './spreadsheet-utils';
-import { ensureTogglableSectionIsOpen, relativeMoment, reloadElements } from './misc';
+import {
+  listenForSpreadsheetMessages,
+  loadInSpreadsheetEditor,
+  replaceAttachment,
+  requestSpreadsheetWorkbook,
+  saveAsAttachment,
+  sendSpreadsheetMessage,
+} from './spreadsheet-utils';
+import type { SpreadsheetWorkbook } from './spreadsheet-utils';
+import { adjustHiddenState, collectForm, errorMessage, relativeMoment, reloadElements } from './misc';
+import { showTab } from './tabbed-sections';
 import DOMPurify from 'dompurify';
 import { displayPlasmidViewer } from './ove';
 import { displayMoleculeViewer, get3dmol } from './3dmol';
@@ -20,8 +29,26 @@ import { marked } from 'marked';
 import Prism from 'prismjs';
 import { Uploader } from './uploader';
 import { entity } from './getEntity';
+import { notify } from './notify';
 import { read as readXlsx, utils as xlsxUtils } from '@e965/xlsx';
+import { on } from './handlers';
+import { createGroupedSortables } from './grouped-sortables';
+
 type Cell = string | number | boolean | null;
+let spreadsheetUpload: { id: number; name: string } | null = null;
+let spreadsheetDirty = false;
+let spreadsheetRevision = 0;
+let spreadsheetDocumentRevision = 0;
+let spreadsheetSaving = false;
+const spreadsheetIframe = document.getElementById('spreadsheetIframe') as HTMLIFrameElement;
+const replaceSpreadsheetButton = document.getElementById('spreadsheetReplaceAttachment') as HTMLButtonElement;
+const saveSpreadsheetButton = document.getElementById('spreadsheetSaveAsAttachment') as HTMLButtonElement;
+const uploadGroupsEndpoint = `${entity.type}/${entity.id}/upload_groups`;
+
+async function reloadUploads(elementIds: string[] = ['uploadsDiv']): Promise<void> {
+  await reloadElements(elementIds);
+  adjustHiddenState();
+}
 
 function processNewFilename(event, original: HTMLElement, parent: HTMLElement): void {
   if (event.key === 'Enter' || event.type === 'blur') {
@@ -67,187 +94,385 @@ async function blob2table(blob: Blob, container: HTMLDivElement, sheetName: stri
   container.replaceChildren(table);
 }
 
-const clickHandler = async (event: Event) => {
-  const el = (event.target as HTMLElement);
-  // RENAME UPLOAD
-  if (el.matches('[data-action="rename-upload"]')) {
-    // find the corresponding filename element
-    // we replace the parent span to also remove the link for download
-    const filenameLink = document.getElementById('upload-filename_' + el.dataset.id);
-    const filenameInput = document.createElement('input');
-    filenameInput.dataset.id = el.dataset.id;
-    filenameInput.classList.add('form-control');
-    filenameInput.value = filenameLink.textContent;
-    const parentSpan = filenameLink.parentElement;
-    parentSpan.classList.add('form-inline');
-    filenameInput.addEventListener('blur', event => {
-      processNewFilename(event, filenameLink, parentSpan);
+on('rename-upload', (el: HTMLElement) => {
+  // find the corresponding filename element
+  // we replace the parent span to also remove the link for download
+  const filenameLink = document.getElementById('upload-filename_' + el.dataset.uploadid);
+  const filenameInput = document.createElement('input');
+  filenameInput.dataset.id = el.dataset.uploadid;
+  filenameInput.classList.add('form-control');
+  filenameInput.value = filenameLink.textContent;
+  const parentSpan = filenameLink.parentElement;
+  parentSpan.classList.add('form-inline');
+  filenameInput.addEventListener('blur', event => {
+    processNewFilename(event, filenameLink, parentSpan);
+  });
+  filenameInput.addEventListener('keypress', event => {
+    processNewFilename(event, filenameLink, parentSpan);
+  });
+  filenameLink.replaceWith(filenameInput);
+  filenameInput.focus();
+});
+
+
+on('create-upload-group', (_, event: Event) => {
+  event.preventDefault();
+  const form = document.getElementById('addUploadGroupForm');
+  if (!(form instanceof HTMLFormElement)) return;
+  const params = collectForm(form);
+  const title = String(params['title'] ?? '').trim();
+  if (!title) return;
+  ApiC.post(uploadGroupsEndpoint, {title}).then(() => reloadUploads());
+});
+
+on('upload-file-to-group', (el: HTMLElement) => {
+  const input = document.getElementById(el.dataset.inputid);
+  if (input instanceof HTMLInputElement) {
+    input.click();
+  }
+});
+
+document.getElementById('uploadsDiv')?.addEventListener('change', async event => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || !input.classList.contains('upload-group-file-input')) return;
+
+  const files = Array.from(input.files ?? []);
+  if (files.length === 0) return;
+
+  const groupId = input.dataset.groupid;
+  let uploaded = false;
+  for (const file of files) {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (groupId) {
+      formData.append('group_id', groupId);
+    }
+    try {
+      await ApiC.post(`${entity.type}/${entity.id}/${Model.Upload}`, formData);
+      uploaded = true;
+    } catch {
+      break;
+    }
+  }
+  input.value = '';
+  if (uploaded) {
+    await reloadUploads();
+  }
+});
+
+on('destroy-upload-group', (el: HTMLElement) => {
+  if (confirm(i18next.t('generic-delete-warning'))) {
+    ApiC.delete(`${uploadGroupsEndpoint}/${el.dataset.id}`).then(() => reloadUploads());
+  }
+});
+
+on('duplicate-upload', (el: HTMLElement) => {
+  const uploadId = parseInt(el.dataset.uploadid, 10);
+  ApiC.post(`${entity.type}/${entity.id}/${Model.Upload}/${uploadId}`, { action: Action.Duplicate })
+    .then(() => reloadUploads());
+});
+
+on('toggle-uploads-layout', (el: HTMLElement) => {
+  ApiC.patch(`${Model.User}/me`, { notifOnSaved: 0, uploads_layout: el.dataset.targetLayout })
+    // toggler needs to be reloaded too so the target value will be updated
+    .then(() => reloadUploads(['uploadsDiv', 'uploadsViewToggler']));
+});
+
+on('toggle-uploads-show-archived', () => {
+  const url = new URL(window.location.href);
+  const queryParams = new URLSearchParams(url.search);
+  // set the state query param to include normal and archived
+  if (queryParams.has('state')) {
+    queryParams.delete('state');
+  } else {
+    queryParams.set('state', '1,2');
+  }
+  // Update the query parameters in the URL
+  url.search = queryParams.toString();
+  url.hash = 'filesDiv';
+  const modifiedUrl = url.toString();
+  window.location.replace(modifiedUrl);
+});
+
+on('replace-upload', (el: HTMLElement) => {
+  document.getElementById('replaceUploadForm_' + el.dataset.uploadid).hidden = false;
+});
+
+on('more-info-upload', (el: HTMLElement) => {
+  document.getElementById('moreInfo_' + el.dataset.uploadid).classList.remove('d-none');
+});
+
+on('open-in-nmrium', (el: HTMLElement) => {
+  ApiC.get(`${entity.type}/${entity.id}/${Model.Upload}/${el.dataset.uploadid}?format=binary`).then(response => {
+    response.text().then(content => {
+      window.open(`https://www.nmrium.org/nmrium#?rawJcamp=${encodeURIComponent(content)}`, '_blank');
     });
-    filenameInput.addEventListener('keypress', event => {
-      processNewFilename(event, filenameLink, parentSpan);
+  });
+});
+
+// SAVE MOL AS PNG
+on('save-mol-as-png', (el: HTMLElement) => {
+  const params = {
+    'action': Action.CreateFromString,
+    'file_type': 'png',
+    'real_name': el.dataset.name + '.png',
+    'content': (document.getElementById(el.dataset.canvasid) as HTMLCanvasElement).toDataURL(),
+  };
+  ApiC.post(`${entity.type}/${entity.id}/${Model.Upload}`, params)
+    .then(() => reloadUploads());
+});
+
+// CHANGE 3DMOL FILES VISUALIZATION STYLE
+on('set-3dmol-style', (el: HTMLElement) => {
+  const targetStyle = el.dataset.style;
+  let options = {};
+  const style = {};
+  if (targetStyle === 'cartoon') {
+    options = { color: 'spectrum' };
+  }
+  style[targetStyle] = options;
+  get3dmol().then(($3Dmol) => $3Dmol.viewers[el.dataset.divid].setStyle(style).render());
+});
+
+// LOAD SPREADSHEET FILE
+on('xls-load-file', async (el: HTMLElement) => {
+  const loaded = await loadInSpreadsheetEditor(
+    el.dataset.storage,
+    el.dataset.path,
+    el.dataset.name,
+    Number(el.dataset.uploadid),
+  );
+  if (!loaded) return;
+  spreadsheetRevision += 1;
+  spreadsheetDocumentRevision += 1;
+  spreadsheetUpload = { id: Number(el.dataset.uploadid), name: el.dataset.name };
+  replaceSpreadsheetButton.disabled = spreadsheetSaving;
+  spreadsheetDirty = false;
+  showTab('spreadsheet', { scroll: true });
+});
+
+// ARCHIVE UPLOAD
+on('archive-upload', (el: HTMLElement) => {
+  const uploadid = parseInt(el.dataset.uploadid, 10);
+  ApiC.patch(`${entity.type}/${entity.id}/${Model.Upload}/${uploadid}`, {action: Action.Archive})
+    .then(() => reloadUploads());
+});
+
+// DESTROY UPLOAD
+on('destroy-upload', (el: HTMLElement) => {
+  const uploadid = parseInt(el.dataset.uploadid, 10);
+  if (confirm(i18next.t('generic-delete-warning'))) {
+    ApiC.delete(`${entity.type}/${entity.id}/${Model.Upload}/${uploadid}`)
+      .then(() => reloadUploads());
+  }
+});
+
+on('toggle-modal', async (el: HTMLElement) => {
+  if (el.dataset.target !== 'plainTextModal') return;
+  // the modal is reused: don't show the previous file under the new title while this one loads
+  const plainTextContentDiv = document.getElementById('plainTextContentDiv');
+  plainTextContentDiv.replaceChildren();
+  // set the title for modal window
+  document.getElementById('plainTextModalLabel').textContent = el.dataset.name;
+  // get the file content
+  const params = new URLSearchParams({
+    storage: el.dataset.storage,
+    f: el.dataset.path,
+  });
+  const accessKey = new URLSearchParams(
+    window.location.search,
+  ).get('access_key');
+
+  if (accessKey) {
+    params.set('access_key', accessKey);
+  }
+
+  const response = await fetch(
+    `app/download.php?${params.toString()}`,
+  );
+  if (el.dataset.ext === 'md') {
+    plainTextContentDiv.innerHTML = DOMPurify.sanitize(await marked(await response.text()), { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'script', 'iframe', 'form'] });
+  } else if (el.dataset.ext === 'json') {
+    const preBlock = document.createElement('pre');
+    preBlock.classList.add('language-json');
+    const codeBlock = document.createElement('code');
+    codeBlock.classList.add('language-json');
+    preBlock.appendChild(codeBlock);
+    response.json().then(content => {
+      // use prismjs to display highlighted pretty-printed json content
+      codeBlock.innerHTML = `${Prism.highlight(JSON.stringify(content, null, 2), Prism.languages.json, 'json')}`;
+      // make sure to blank any previous content before appending
+      plainTextContentDiv.innerHTML = '';
+      plainTextContentDiv.appendChild(preBlock);
     });
-    filenameLink.replaceWith(filenameInput);
-    filenameInput.focus();
+  } else if (el.dataset.ext === 'table') {
+    const blob = await response.blob();
+    blob2table(blob, plainTextContentDiv as HTMLDivElement);
+  } else { // TXT
+    response.text().then(content => plainTextContentDiv.innerText = content);
+  }
+});
 
-  // TOGGLE DISPLAY
-  } else if (el.matches('[data-action="toggle-uploads-layout"]')) {
-    ApiC.notifOnSaved = false;
-    ApiC.patch(`${Model.User}/me`, {'uploads_layout': el.dataset.targetLayout})
-      .then(() => reloadElements(['uploadsDiv', 'uploadsViewToggler']));
+displayPlasmidViewer(entity);
+displayMoleculeViewer();
 
-  // SHOW CONTENT OF TEXT FILES, MARKDOWN OR JSON
-  } else if (el.matches('[data-action="toggle-modal"][data-target="plainTextModal"]')) {
-    // set the title for modal window
-    document.getElementById('plainTextModalLabel').textContent = el.dataset.name;
-    // get the file content
-    const response = await fetch(`app/download.php?storage=${el.dataset.storage}&f=${el.dataset.path}`);
-    const plainTextContentDiv = document.getElementById('plainTextContentDiv');
-    if (el.dataset.ext === 'md') {
-      plainTextContentDiv.innerHTML = DOMPurify.sanitize(await marked(await response.text()), { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'script', 'iframe', 'form'] });
-    } else if (el.dataset.ext === 'json') {
-      const preBlock = document.createElement('pre');
-      preBlock.classList.add('language-json');
-      const codeBlock = document.createElement('code');
-      codeBlock.classList.add('language-json');
-      preBlock.appendChild(codeBlock);
-      response.json().then(content => {
-        // use prismjs to display highlighted pretty-printed json content
-        codeBlock.innerHTML = `${Prism.highlight(JSON.stringify(content, null, 2), Prism.languages.json, 'json')}`;
-        // make sure to blank any previous content before appending
-        plainTextContentDiv.innerHTML = '';
-        plainTextContentDiv.appendChild(preBlock);
-      });
-    } else if (el.dataset.ext === 'table') {
-      const blob = await response.blob();
-      blob2table(blob, plainTextContentDiv as HTMLDivElement);
-    } else { // TXT
-      response.text().then(content => plainTextContentDiv.innerText = content);
+// MAKE FILE COMMENTS EDITABLE
+const malleableFilecomment = new Malle({
+  formClasses: ['d-inline-flex'],
+  fun: async (value, original) => {
+    const uploadid = parseInt(original.dataset.id, 10);
+    return ApiC.patch(`${entity.type}/${entity.id}/${Model.Upload}/${uploadid}`, {'comment': value})
+      .then(resp => resp.json()).then(json => json.comment);
+  },
+  inputClasses: ['form-control'],
+  listenOn: '.file-comment.editable',
+  onBlur: MalleAction.Submit,
+  onEdit: (original, event, input) => {
+    // remove the default text
+    // we use a data-isempty attribute so "Click to add comment" can be translated
+    if (original.dataset.isempty === '1') {
+      input.value = '';
+      original.dataset.isempty = '0';
+      return true;
     }
+  },
+  returnedValueIsTrustedHtml: false,
+  tooltip: i18next.t('upload-file-comment'),
+});
+malleableFilecomment.listen();
 
-  // TOGGLE SHOW ARCHIVED
-  } else if (el.matches('[data-action="toggle-uploads-show-archived"]')) {
-    const url = new URL(window.location.href);
-    const queryParams = new URLSearchParams(url.search);
+const malleableUploadGroupTitle = new Malle({
+  cancel : i18next.t('cancel'),
+  cancelClasses: ['button', 'btn', 'btn-danger', 'mt-2'],
+  inputClasses: ['form-control'],
+  fun: async (value, original) => ApiC.patch(`${uploadGroupsEndpoint}/${original.dataset.groupid}`, {title: value})
+    .then(resp => resp.json())
+    .then(json => json.title),
+  listenOn: '.upload-group-title.editable',
+  returnedValueIsTrustedHtml: false,
+  submit : i18next.t('save'),
+  submitClasses: ['button', 'btn', 'btn-primary', 'mt-2'],
+  tooltip: i18next.t('click-to-edit'),
+});
+malleableUploadGroupTitle.listen();
 
-    // set the state query param to include normal and archived
-    if (queryParams.has('state')) {
-      queryParams.delete('state');
-    } else {
-      queryParams.set('state', '1,2');
-    }
+const initUploadGroupSortables = createGroupedSortables({
+  itemContainerSelector: '.uploads-sortable',
+  itemHandleSelector: '.upload-sortable-handle',
+  itemIdPrefix: 'uploadDiv_',
+  itemIdsKey: 'upload_ids',
+  itemEndpoint: `${entity.type}/${entity.id}/${Model.Upload}`,
+  groupContainerSelector: '.upload-groups-sortable',
+  groupItemSelector: '.upload-group[data-groupid]',
+  groupHandleSelector: '.upload-group-sortable-handle',
+  groupEndpoint: uploadGroupsEndpoint,
+  requireHandles: true,
+  reload: () => reloadUploads(),
+});
 
-    // Update the query parameters in the URL
-    url.search = queryParams.toString();
-    url.hash = 'filesDiv';
-    const modifiedUrl = url.toString();
-    window.location.replace(modifiedUrl);
+initUploadGroupSortables();
 
-  // REPLACE UPLOAD
-  } else if (el.matches('[data-action="replace-upload"]')) {
-    document.getElementById('replaceUploadForm_' + el.dataset.uploadid).hidden = false;
+const markSpreadsheetSaved = (revision: number): void => {
+  void reloadUploads();
+  if (revision !== spreadsheetRevision) return;
+  spreadsheetDirty = false;
+  document.getElementById('spreadsheetEditorUnsavedChanges').hidden = true;
+  void sendSpreadsheetMessage({ type: 'jss-saved' });
+};
 
-  // MORE INFORMATION
-  } else if (el.matches('[data-action="more-info-upload"]')) {
-    document.getElementById('moreInfo_' + el.dataset.uploadid).classList.remove('d-none');
-
-  // OPEN IN NMRIUM
-  } else if (el.matches('[data-action="open-in-nmrium"]')) {
-    ApiC.get(`${entity.type}/${entity.id}/${Model.Upload}/${el.dataset.uploadid}?format=binary`).then(response => {
-      response.text().then(content => {
-        window.open(`https://www.nmrium.org/nmrium#?rawJcamp=${encodeURIComponent(content)}`, '_blank');
-      });
-    });
-
-  // SAVE MOL AS PNG
-  } else if (el.matches('[data-action="save-mol-as-png"]')) {
-    const params = {
-      'action': Action.CreateFromString,
-      'file_type': 'png',
-      'real_name': el.dataset.name + '.png',
-      'content': (document.getElementById(el.dataset.canvasid) as HTMLCanvasElement).toDataURL(),
-    };
-    ApiC.post(`${entity.type}/${entity.id}/${Model.Upload}`, params)
-      .then(() => reloadElements(['uploadsDiv']));
-
-  // CHANGE 3DMOL FILES VISUALIZATION STYLE
-  } else if (el.matches('[data-action="set-3dmol-style"]')) {
-    const targetStyle = el.dataset.style;
-    let options = {};
-    const style = {};
-    if (targetStyle === 'cartoon') {
-      options = { color: 'spectrum' };
-    }
-    style[targetStyle] = options;
-    get3dmol().then(($3Dmol) => $3Dmol.viewers[el.dataset.divid].setStyle(style).render());
-
-  // LOAD SPREADSHEET FILE
-  } else if (el.matches('[data-action="xls-load-file"]')) {
-    await loadInSpreadsheetEditor(el.dataset.storage, el.dataset.path, el.dataset.name, Number(el.dataset.uploadid));
-    ensureTogglableSectionIsOpen('sheetEditorIcon', 'spreadsheetEditorDiv');
-
-  // ARCHIVE UPLOAD
-  } else if (el.matches('[data-action="archive-upload"]')) {
-    const uploadid = parseInt(el.dataset.uploadid, 10);
-    ApiC.patch(`${entity.type}/${entity.id}/${Model.Upload}/${uploadid}`, {action: Action.Archive})
-      .then(() => reloadElements(['uploadsDiv']));
-
-  // DESTROY UPLOAD
-  } else if (el.matches('[data-action="destroy-upload"]')) {
-    const uploadid = parseInt(el.dataset.uploadid, 10);
-    if (confirm(i18next.t('generic-delete-warning'))) {
-      ApiC.delete(`${entity.type}/${entity.id}/${Model.Upload}/${uploadid}`)
-        .then(() => document.getElementById(`uploadDiv_${uploadid}`).remove());
-    }
+const withSpreadsheetData = async (callback: (
+  workbook: SpreadsheetWorkbook,
+  revision: number,
+  documentRevision: number,
+) => Promise<void>): Promise<void> => {
+  if (spreadsheetSaving) return;
+  spreadsheetSaving = true;
+  saveSpreadsheetButton.disabled = true;
+  replaceSpreadsheetButton.disabled = true;
+  const revision = spreadsheetRevision;
+  const documentRevision = spreadsheetDocumentRevision;
+  try {
+    const workbook = await requestSpreadsheetWorkbook();
+    if (revision !== spreadsheetRevision) return;
+    await callback(workbook, revision, documentRevision);
+  } catch (error) {
+    notify.error(errorMessage(error, 'Unexpected spreadsheet error.'));
+  } finally {
+    spreadsheetSaving = false;
+    saveSpreadsheetButton.disabled = false;
+    replaceSpreadsheetButton.disabled = !spreadsheetUpload;
   }
 };
 
-const uploadsDiv = document.getElementById('uploadsDiv');
-if (uploadsDiv) {
-  displayPlasmidViewer(entity);
-  displayMoleculeViewer();
-
-  // MAKE FILE COMMENTS EDITABLE
-  const malleableFilecomment = new Malle({
-    formClasses: ['d-inline-flex'],
-    fun: async (value, original) => {
-      const uploadid = parseInt(original.dataset.id, 10);
-      return ApiC.patch(`${entity.type}/${entity.id}/${Model.Upload}/${uploadid}`, {'comment': value})
-        .then(resp => resp.json()).then(json => json.comment);
-    },
-    inputClasses: ['form-control'],
-    listenOn: '.file-comment.editable',
-    onBlur: MalleAction.Submit,
-    onEdit: (original, event, input) => {
-      // remove the default text
-      // we use a data-isempty attribute so "Click to add comment" can be translated
-      if (original.dataset.isempty === '1') {
-        input.value = '';
-        original.dataset.isempty = '0';
-        return true;
-      }
-    },
-    returnedValueIsTrustedHtml: false,
-    tooltip: i18next.t('upload-file-comment'),
+document.getElementById('spreadsheetSaveAsAttachment')?.addEventListener('click', () => {
+  void withSpreadsheetData(async (workbook, revision, documentRevision) => {
+    const result = await saveAsAttachment(workbook, entity.type, entity.id);
+    if (!result) return;
+    if (documentRevision === spreadsheetDocumentRevision) spreadsheetUpload = result;
+    markSpreadsheetSaved(revision);
   });
-  malleableFilecomment.listen();
+});
 
-  document.querySelector('.real-container').addEventListener('click', async (event) => clickHandler(event));
-  // reload uploads div when using spreadsheet editor (iframe sends message to parent window)
-  window.addEventListener('message', (event) => {
-    if (event.origin !== window.location.origin) return;
-    if (event.data !== 'uploadsDiv') return;
-    reloadElements(['uploadsDiv']);
+replaceSpreadsheetButton?.addEventListener('click', () => {
+  if (!spreadsheetUpload) return;
+  void withSpreadsheetData(async (workbook, revision, documentRevision) => {
+    if (!spreadsheetUpload) return;
+    const upload = spreadsheetUpload;
+    const result = await replaceAttachment(
+      workbook,
+      entity.type,
+      entity.id,
+      upload.id,
+      upload.name,
+    );
+    if (!result) return;
+    if (documentRevision === spreadsheetDocumentRevision) spreadsheetUpload = result;
+    markSpreadsheetSaved(revision);
   });
+});
 
-  // ACTIVATE FANCYBOX
-  $('[data-fancybox]').fancybox();
-
-  new MutationObserver(() => {
-    displayMoleculeViewer();
-    displayPlasmidViewer(entity);
-    malleableFilecomment.listen();
-    (new Uploader()).init();
-    relativeMoment();
-    // don't use option {subtree: true} or there is an infinite loop that will destroy the world
-  }).observe(uploadsDiv, {childList: true});
+if (spreadsheetIframe) {
+  void listenForSpreadsheetMessages(event => {
+    if (event.data?.type === 'jss-dirty' && typeof event.data.dirty === 'boolean') {
+      if (event.data.dirty) spreadsheetRevision += 1;
+      spreadsheetDirty = event.data.dirty;
+      document.getElementById('spreadsheetEditorUnsavedChanges').hidden = !spreadsheetDirty;
+    } else if (event.data?.type === 'jss-new-document') {
+      spreadsheetRevision += 1;
+      spreadsheetDocumentRevision += 1;
+      spreadsheetUpload = null;
+      replaceSpreadsheetButton.disabled = true;
+    }
+  }).catch(error => notify.error(errorMessage(error, 'Spreadsheet editor is not available.')));
 }
+
+window.addEventListener('beforeunload', event => {
+  if (!spreadsheetDirty) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
+// ACTIVATE FANCYBOX
+// Fancybox inserts the caption with jQuery .html(), and data-caption holds user input (file name or comment),
+// so the caption must be escaped here or it becomes active HTML once the attribute is decoded.
+// Set it on the defaults too, so elements reloaded later and opened through fancybox's delegated handler are covered.
+// Read the raw attribute: jQuery .data() would also try to parse it as JSON.
+function fancyboxCaption(this: HTMLElement | JQuery): string {
+  const caption = document.createElement('span');
+  caption.textContent = $(this).attr('data-caption') ?? '';
+  return caption.innerHTML;
+}
+(($ as unknown) as { fancybox: { defaults: { caption: unknown } } }).fancybox.defaults.caption = fancyboxCaption;
+$('[data-fancybox]').fancybox({ caption: fancyboxCaption });
+
+const uploadsDiv = document.getElementById('uploadsDiv');
+new MutationObserver(() => {
+  displayMoleculeViewer();
+  displayPlasmidViewer(entity);
+  malleableFilecomment.listen();
+  malleableUploadGroupTitle.listen();
+  initUploadGroupSortables();
+  (new Uploader()).init();
+  relativeMoment();
+  // don't use option {subtree: true} or there is an infinite loop that will destroy the world
+}).observe(uploadsDiv, {childList: true});

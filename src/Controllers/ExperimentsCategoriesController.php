@@ -14,6 +14,8 @@ namespace Elabftw\Controllers;
 
 use Override;
 
+use function _;
+
 /**
  * For experiments-categories.php
  */
@@ -28,6 +30,6 @@ final class ExperimentsCategoriesController extends AbstractHtmlController
     #[Override]
     protected function getPageTitle(): string
     {
-        return _('Experiments categories');
+        return _('Experiment categories');
     }
 }

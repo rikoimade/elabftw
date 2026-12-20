@@ -11,10 +11,15 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
+use Elabftw\Exceptions\DatabaseErrorException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Exceptions\InvalidSchemaException;
 use League\Flysystem\Filesystem as Fs;
 use League\Flysystem\InMemory\InMemoryFilesystemAdapter;
+use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Console\Output\NullOutput;
+
+use function sprintf;
 
 class UpdateTest extends \PHPUnit\Framework\TestCase
 {
@@ -25,34 +30,45 @@ class UpdateTest extends \PHPUnit\Framework\TestCase
     public function setUp(): void
     {
         $this->Fs = new Fs(new InMemoryFilesystemAdapter());
-        $this->Sql = new Sql($this->Fs);
+        $this->Sql = new Sql($this->Fs, new NullOutput());
     }
 
     public function testCheckSchema(): void
     {
-        $Update = new Update(Update::REQUIRED_SCHEMA - 1, $this->Sql);
+        $checker = new SchemaVersionChecker(SchemaVersionChecker::REQUIRED_SCHEMA - 1, new Migrations($this->Fs, useBuildInfo: false));
         $this->expectException(InvalidSchemaException::class);
-        $Update->checkSchema();
+        $checker->checkSchema();
     }
 
     public function testRunUpdateScript(): void
     {
         // create a fake schema file
-        $this->Fs->write(sprintf('schema%d.sql', Update::REQUIRED_SCHEMA), 'SELECT 1');
-        $Update = new Update(Update::REQUIRED_SCHEMA - 1, $this->Sql);
-        $this->assertIsArray($Update->runUpdateScript());
+        $this->Fs->write(sprintf('schema%d.sql', SchemaVersionChecker::REQUIRED_SCHEMA), 'SELECT 1');
+        $Update = new Update(SchemaVersionChecker::REQUIRED_SCHEMA - 1, $this->Sql, new Migrations($this->Fs, useBuildInfo: false));
+        $this->assertSame(SchemaVersionChecker::REQUIRED_SCHEMA, $Update->runUpdateScript());
     }
 
-    public function testOldAfInstance(): void
+    public function testForcedMigrationErrorIsNotRecorded(): void
     {
-        $Update = new Update(36, $this->Sql);
-        $this->expectException(ImproperActionException::class);
-        $Update->runUpdateScript();
+        $uuid = Migrations::generateUuidV7();
+        $this->Fs->write(sprintf('migration-%s.sql', $uuid), 'SELECT not_existing FROM not_existing_either;');
+        $this->Fs->write(sprintf('migration-%s.down.sql', $uuid), 'SELECT 1;');
+        $Migrations = new Migrations($this->Fs, useBuildInfo: false);
+        $Update = new Update(SchemaVersionChecker::REQUIRED_SCHEMA, $this->Sql, $Migrations);
+
+        try {
+            $Update->runUpdateScript(true);
+            $this->fail('Expected the migration to fail.');
+        } catch (DatabaseErrorException) {
+            $this->assertFalse($Migrations->isApplied($uuid));
+        }
     }
 
-    public function testVersion2(): void
+    #[TestWith(array(36), 'schema 36')]
+    #[TestWith(array(40), 'schema 40')]
+    public function testUpdateRejectsOldSchema(int $version): void
     {
-        $Update = new Update(40, $this->Sql);
+        $Update = new Update($version, $this->Sql, new Migrations($this->Fs, useBuildInfo: false));
         $this->expectException(ImproperActionException::class);
         $Update->runUpdateScript();
     }

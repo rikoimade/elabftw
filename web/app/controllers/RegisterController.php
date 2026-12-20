@@ -12,16 +12,21 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use Elabftw\Enums\Messages;
+use Elabftw\Enums\PasswordComplexity;
 use Elabftw\Exceptions\DemoModeException;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Hash\LocalPasswordHash;
 use Elabftw\Params\UserParams;
 use Elabftw\Services\Check;
+use Elabftw\Services\PasswordValidator;
 use Elabftw\Services\TeamsHelper;
 use Exception;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 
 use function dirname;
+use function _;
+use function filter_var;
 
 require_once dirname(__DIR__) . '/init.inc.php';
 
@@ -40,7 +45,7 @@ try {
 
     // Stop bot registration by checking if the (invisible to humans) bot input is filled
     if (!empty($App->Request->request->get('bot'))) {
-        throw new IllegalActionException('The bot field was filled on register page. Possible automated registration attempt.');
+        throw new ImproperActionException('The bot field was filled on register page. Possible automated registration attempt.');
     }
 
     if (Check::id($App->Request->request->getInt('team')) === false
@@ -56,13 +61,23 @@ try {
     $teamsHelper = new TeamsHelper($App->Request->request->getInt('team'));
     $teamsHelper->teamIsVisibleOrExplode();
 
+    $cleartextPassword = $App->Request->request->getString('password');
+    $LocalPassword = new LocalPassword(
+        new PasswordValidator(
+            (int) $App->Config->configArr['min_password_length'],
+            PasswordComplexity::from((int) $App->Config->configArr['password_complexity_requirement']),
+            $cleartextPassword,
+        ),
+        new LocalPasswordHash($cleartextPassword),
+    );
+
     // Create user
     $App->Users->createOne(
         (new UserParams('email', $App->Request->request->getString('email')))->getStringContent(),
         array($App->Request->request->getInt('team')),
+        $LocalPassword,
         (new UserParams('firstname', $App->Request->request->getString('firstname')))->getStringContent(),
         (new UserParams('lastname', $App->Request->request->getString('lastname')))->getStringContent(),
-        (new UserParams('password', $App->Request->request->getString('password')))->getStringContent(),
     );
 
     if ($App->Users->needValidation) {
@@ -72,7 +87,7 @@ try {
     }
     // store the email here so we can put it in the login field
     $App->Session->set('email', $App->Request->request->getString('email'));
-} catch (IllegalActionException $e) {
+} catch (ForbiddenException $e) {
     $App->Log->notice('', array(array('userid' => $App->Session->get('userid')), array('IllegalAction', $e->getMessage())));
     $App->Session->getFlashBag()->add('ko', Messages::InsufficientPermissions->toHuman());
     $location = '/register.php';

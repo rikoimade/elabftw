@@ -21,7 +21,7 @@ use Elabftw\Models\Config;
 use Elabftw\Models\Users\Users;
 use JsonException;
 
-use function ctype_xdigit;
+use function array_is_list;
 use function filter_var;
 use function intval;
 use function mb_strlen;
@@ -30,6 +30,14 @@ use function array_keys;
 use function in_array;
 use function sprintf;
 use function strlen;
+use function _;
+use function implode;
+use function is_array;
+use function is_int;
+use function json_decode;
+use function preg_match;
+use function str_starts_with;
+use function strtolower;
 
 /**
  * When values need to be checked
@@ -82,8 +90,8 @@ final class Check
             $color = mb_substr($color, 1, strlen($color));
         }
 
-        if (ctype_xdigit($color) && strlen($color) === 6) {
-            return $color;
+        if (preg_match('/^[0-9a-fA-F]{6}$/', $color) === 1) {
+            return strtolower($color);
         }
         throw new ImproperActionException('The color attribute is invalid.');
     }
@@ -137,6 +145,7 @@ final class Check
 
     /**
      * Check if we have a correct value for canread, canwrite or canbook JSON
+     * Each of teams, teamgroups and users must be a list of ids (positive integers)
      */
     public static function visibility(string $visibility): string
     {
@@ -148,8 +157,13 @@ final class Check
 
         $arrayParams = array('teams', 'teamgroups', 'users');
         foreach ($arrayParams as $param) {
-            if (!isset($decoded[$param]) || !is_array($decoded[$param])) {
+            if (!isset($decoded[$param]) || !is_array($decoded[$param]) || !array_is_list($decoded[$param])) {
                 throw new ImproperActionException(sprintf('The visibility parameter %s is wrong.', $param));
+            }
+            foreach ($decoded[$param] as $id) {
+                if (!is_int($id) || $id < 1) {
+                    throw new ImproperActionException(sprintf('The visibility parameter %s must only contain ids (positive integers).', $param));
+                }
             }
         }
         return $visibility;
@@ -157,10 +171,18 @@ final class Check
 
     public static function accessKey(string $ak): string
     {
-        if (preg_match('/^[0-9A-F]{8}-[0-9A-F]{4}-1[0-9A-F]{3}-[0-9A-F]{4}-[0-9A-F]{12}$/i', $ak) === 1) {
+        if (preg_match('/^[0-9A-F]{8}-[0-9A-F]{4}-(?:1[0-9A-F]{3}-[89AB][0-9A-F]{3}|4[0-9A-F]{3}-[89AB][0-9A-F]{3})-[0-9A-F]{12}$/i', $ak) === 1) {
             return $ak;
         }
         throw new ImproperActionException('Incorrect value for access key!');
+    }
+
+    public static function ror(string $ror): string
+    {
+        if (preg_match('/^0[a-hj-km-np-tv-z0-9]{6}[0-9]{2}$/i', $ror) === 1) {
+            return $ror;
+        }
+        throw new ImproperActionException('Incorrect value for ROR!');
     }
 
     /**

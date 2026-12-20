@@ -16,12 +16,21 @@ use Elabftw\Elabftw\Env;
 use Elabftw\Enums\Action;
 use Elabftw\Enums\EmailTarget;
 use Elabftw\Enums\Notifications;
+use Elabftw\Exceptions\ForbiddenException;
+use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\MailableInterface;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Interfaces\RestInterface;
+use Elabftw\Models\TeamGroups;
+use Elabftw\Models\Users\Users;
 use Elabftw\Services\Email;
 use Elabftw\Services\Filter;
+use Elabftw\Services\TeamsHelper;
 use Override;
+
+use function _;
+use function count;
+use function sprintf;
 
 final class EventDeleted extends AbstractNotifications implements MailableInterface, RestInterface
 {
@@ -30,12 +39,14 @@ final class EventDeleted extends AbstractNotifications implements MailableInterf
     protected Notifications $category = Notifications::EventDeleted;
 
     public function __construct(
+        Users $targetUser,
         private array $event,
         private string $actor,
         private string $msg = '',
         private EmailTarget $target = EmailTarget::BookableItem,
+        private ?RestInterface $eventModel = null,
     ) {
-        parent::__construct();
+        parent::__construct($targetUser);
     }
 
     #[Override]
@@ -53,14 +64,36 @@ final class EventDeleted extends AbstractNotifications implements MailableInterf
     #[Override]
     public function postAction(Action $action, array $reqBody): int
     {
+        if (!$this->canNotify()) {
+            throw new ForbiddenException();
+        }
         if (!empty($reqBody['msg'])) {
             $this->msg = Filter::body($reqBody['msg']);
         }
-        // target can be bookable_item, team or teamgroup
-        $this->target = EmailTarget::from($reqBody['target']);
-        $userids = Email::getIdsOfRecipients($this->target, $reqBody['targetid']);
+        $target = EmailTarget::tryFrom((string) ($reqBody['target'] ?? ''));
+        if ($target === null) {
+            throw new ImproperActionException('Invalid target for an event deletion notification.');
+        }
+        $this->target = $target;
+        $targetId = $this->getTargetId($reqBody);
+        $range = array(
+            'direction' => $reqBody['range_direction'] ?? null,
+            'value' => $reqBody['range_value'] ?? null,
+            'unit' => $reqBody['range_unit'] ?? null,
+        );
+        // resolve recipients while the event still exists, then delete before creating notifications
+        // This prevents a failed cancellation from still producing cancellation notifications
+        $userids = Email::getIdsOfRecipients($this->target, $targetId, $range);
+        if (($reqBody['cancel_event'] ?? false) === true) {
+            if ($this->eventModel === null) {
+                throw new ImproperActionException('Cannot cancel an event without an event model context.');
+            }
+            $this->eventModel->destroy();
+        }
         foreach ($userids as $userid) {
-            $this->create($userid);
+            $recipient = new Users($userid);
+            $Notif = new self($recipient, $this->event, $this->actor, $this->msg, $this->target);
+            $Notif->create();
         }
         return count($userids);
     }
@@ -79,23 +112,29 @@ final class EventDeleted extends AbstractNotifications implements MailableInterf
     }
 
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
         return false;
     }
 
-    // Note: here the actor fullname is directly fed to the instance, instead of fetching it from a new Users() like others.
     #[Override]
     public function getEmail(): array
     {
-        $info = _('A booked slot was deleted from the scheduler.');
-        $url = Env::asUrl('SITE_URL') . '/team.php?item=' . $this->event['item'];
-        $body = sprintf(_('Hi. %s (%s). See item: %s. It was booked from %s to %s.'), $info, $this->actor, $url, $this->event['start'], $this->event['end']);
+        $subject = _('A booked slot was deleted from the scheduler.');
+        $url = sprintf('%s/scheduler.php?items[]=%s', Env::asUrl('SITE_URL'), $this->event['item']);
+        $body = sprintf(
+            _('Hi. %s (%s). See item: %s. It was booked from %s to %s.'),
+            $subject,
+            $this->actor,
+            $url,
+            $this->event['start'],
+            $this->event['end'],
+        );
         if (!empty($this->msg)) {
             $body .= "\n\n" . _('Message:') . "\n" . $this->msg;
         }
         return array(
-            'subject' => $info,
+            'subject' => $subject,
             'body' => $body,
             'target' => $this->target,
         );
@@ -110,5 +149,37 @@ final class EventDeleted extends AbstractNotifications implements MailableInterf
             'msg' => $this->msg,
             'target' => $this->target,
         );
+    }
+
+    private function canNotify(): bool
+    {
+        $userid = $this->targetUser->getUserid();
+        if ($this->event['userid'] === $userid) {
+            return true;
+        }
+        return (new TeamsHelper($this->event['team']))->isAdminInTeam($userid);
+    }
+
+    private function getTargetId(array $reqBody): int
+    {
+        return match ($this->target) {
+            EmailTarget::Team => $this->event['team'],
+            EmailTarget::BookableItem,
+            EmailTarget::BookableItemRange => $this->event['item'],
+            EmailTarget::TeamGroup => $this->getTeamGroupTargetId((int) ($reqBody['targetid'] ?? 0)),
+            default => throw new ImproperActionException('Invalid target for an event deletion notification.'),
+        };
+    }
+
+    private function getTeamGroupTargetId(int $targetId): int
+    {
+        if ($targetId < 1) {
+            throw new ImproperActionException('A team group target is required.');
+        }
+        $teamGroup = (new TeamGroups($this->targetUser, $targetId))->readOne();
+        if ($teamGroup['team'] !== $this->event['team']) {
+            throw new ImproperActionException('The team group does not belong to the event team.');
+        }
+        return $targetId;
     }
 }

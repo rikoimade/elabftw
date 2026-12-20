@@ -69,8 +69,8 @@ Fields
   / FieldMetadata
 
 Field
-  = field:('author'i / 'body'i / 'category'i / 'elabid'i
-      / 'group'i / 'owner'i / 'state'i / 'status'i / 'title'i / 'visibility'i
+  = field:('attachment'i / 'author'i / 'body'i / 'category'i / 'elabid'i
+      / 'group'i / 'owner'i / 'state'i / 'status'i / 'tag'i / 'title'i / 'visibility'i
     ) ':' strict:StrictOperator term:(List / LiteralInField)
   {
     return new Field(strtolower($field), $term, $strict);
@@ -177,7 +177,7 @@ ListString1
     [^\n\r\f\\']
     / "\\'" {return "'";}
     / Escape
-  )+
+  )*
   {
     return join("", $chars);
   }
@@ -190,7 +190,7 @@ ListString2
     [^\n\r\f\\"]
     / '\\"' {return '"';}
     / Escape
-  )+
+  )*
   {
     return join("", $chars);
   }

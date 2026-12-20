@@ -14,60 +14,55 @@ namespace Elabftw\Elabftw;
 
 use Elabftw\Enums\Action;
 use Elabftw\Exceptions\ImproperActionException;
-use Elabftw\Exceptions\InvalidSchemaException;
 use Elabftw\Models\Config;
 use PDO;
+use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Console\Output\OutputInterface;
 
 use function bin2hex;
 use function random_bytes;
 use function sha1;
 use function sprintf;
-use function mb_substr;
+use function preg_match;
 
 /**
- * Use this to check for latest version or update the database schema
+ * Run the update schema script
+ *
+ * Numeric schemas are kept as a legacy upgrade path up to REQUIRED_SCHEMA.
+ * New migrations are tracked independently in schema_migrations.
  *
  * How to modify the structure:
- * 1. Generate a schema with bin/console dev:genschema
- * 2. Fix permissions as they might be owned by root from the container
- * 3. Edit them to make changes in the db in both directions (up and down)
- * 4. Run `bin/console db:update` to apply the changes as if you were upgrading
- * 5. reflect the changes in src/sql/structure.sql (or models/Config.php for the config table)
+ * 1. Generate a migration with `bin/console dev:genschema descriptive_name`.
+ * 2. Edit the generated .sql and .down.sql files.
+ * 3. Run `bin/console db:update` to test the migration.
+ * 4. Reflect the final structure in src/sql/structure.sql (or Models/Config.php for config entries).
+ * 5. If SQL cannot move the data (compression for instance), implement DataMigrationInterface
+ *    and return it for the migration in Migrations::getDataStep().
  */
 final class Update
 {
-    /** @var int REQUIRED_SCHEMA the current version of the database structure */
-    public const int REQUIRED_SCHEMA = 202;
-
     private Db $Db;
 
-    public function __construct(private int $currentSchema, private Sql $Sql)
-    {
+    public function __construct(
+        private int $currentSchema,
+        private readonly Sql $Sql,
+        private readonly Migrations $Migrations,
+        private readonly OutputInterface $output = new NullOutput(),
+    ) {
         $this->Db = Db::getConnection();
-    }
-
-    /**
-     * Check if the Db structure needs updating
-     */
-    public function checkSchema(): void
-    {
-        if ($this->currentSchema !== self::REQUIRED_SCHEMA) {
-            throw new InvalidSchemaException();
-        }
     }
 
     /**
      * Update the database schema if needed
      */
-    public function runUpdateScript(bool $force = false): array
+    public function runUpdateScript(bool $force = false): int
     {
-        // at the end of the update, warnings can be displayed for important information
-        $warn = array();
-
-        // make sure we run MySQL version 8 at least
-        $mysqlVersion = (int) mb_substr($this->Db->getAttribute(PDO::ATTR_SERVER_VERSION) ?? '1', 0, 1);
-        if ($mysqlVersion < 8) {
-            throw new ImproperActionException('It looks like MySQL server version is less than 8. Update your MySQL server!');
+        // make sure we run MySQL version 8.0 at least
+        $mysqlVersion = (string) $this->Db->getAttribute(PDO::ATTR_SERVER_VERSION);
+        if (preg_match('/^(\d+)\.(\d+)/', $mysqlVersion, $matches) !== 1
+            || (int) $matches[1] < 8
+        ) {
+            throw new ImproperActionException(sprintf('MySQL 8.0 is required, found %s', $mysqlVersion));
         }
 
         // old style update functions have been removed, so add a block to prevent upgrade from very very old to newest directly
@@ -79,11 +74,16 @@ final class Update
             throw new ImproperActionException('Please update first to latest version from 2.0 branch before updating to 3.0 branch! See documentation.');
         }
 
-        // new style with SQL files instead of functions
+        // Keep the historical numeric migrations as the upgrade path for existing installations.
         $Config = Config::getConfig();
-        while ($this->currentSchema < self::REQUIRED_SCHEMA) {
-            ++$this->currentSchema;
-            $this->Sql->execFile(sprintf('schema%d.sql', $this->currentSchema), $force);
+        while ($this->currentSchema < SchemaVersionChecker::REQUIRED_SCHEMA) {
+            $nextSchema = $this->currentSchema + 1;
+            $this->Sql->execFileWithRollback(
+                sprintf('schema%d.sql', $nextSchema),
+                sprintf('schema%d-down.sql', $nextSchema),
+                $force,
+            );
+            $this->currentSchema = $nextSchema;
             // this will bust cache
             $Config->patch(Action::Update, array('schema' => $this->currentSchema));
             // schema57: add an elabid to existing database items
@@ -93,14 +93,44 @@ final class Update
             }
         }
 
-        return $warn;
+        $this->runPendingMigrations();
+        return $this->currentSchema;
+    }
+
+    private function runPendingMigrations(): void
+    {
+        // Prevent concurrent containers from executing the same DDL.
+        if ((int) $this->Db->q("SELECT GET_LOCK(LEFT(CONCAT('elab:migrations:', SHA2(DATABASE(), 256)), 64), 30)")->fetchColumn() !== 1) {
+            throw new ImproperActionException('Could not acquire the database migration lock.');
+        }
+
+        try {
+            $pending = $this->Migrations->getPending();
+            if ($pending === array()) {
+                return;
+            }
+
+            $batch = $this->Migrations->nextBatch();
+            foreach ($pending as $migration => $filename) {
+                // data first: the sql can then drop what the data step read
+                Migrations::getDataStep($migration, $this->output)?->up();
+                // Never mark a partially applied migration as successful, even with --force.
+                $this->Sql->execFileWithRollback(
+                    $filename,
+                    Migrations::getDownFilename($filename),
+                );
+                $this->Migrations->recordApplied($migration, $batch);
+            }
+        } finally {
+            $this->Db->q("SELECT RELEASE_LOCK(LEFT(CONCAT('elab:migrations:', SHA2(DATABASE(), 256)), 64))");
+        }
     }
 
     private function addElabidToItems(): void
     {
         $sql = 'SELECT id, date FROM items';
         $req = $this->Db->prepare($sql);
-        $req->execute();
+        $this->Db->execute($req);
         $items = $req->fetchAll();
         if (empty($items)) {
             return;
@@ -112,7 +142,7 @@ final class Update
             $elabid = $item['date'] . '-' . sha1(bin2hex(random_bytes(16)));
             $req->bindParam(':id', $item['id'], PDO::PARAM_INT);
             $req->bindParam(':elabid', $elabid);
-            $req->execute();
+            $this->Db->execute($req);
         }
     }
 
@@ -126,10 +156,9 @@ final class Update
         $req = $this->Db->prepare($sql);
         $req->bindValue(':name1', 'fk_experiments_revisions_experiments_id');
         $req->bindValue(':name2', 'fk_experiments_revisions_users_userid');
-        $req->execute();
+        $this->Db->execute($req);
 
         if ($req->rowCount() === 0) {
-            // Now, add the constraints
             $sql = 'ALTER TABLE `experiments_revisions`
                 ADD CONSTRAINT `fk_experiments_revisions_experiments_id` FOREIGN KEY (`item_id`) REFERENCES `experiments`(`id`) ON DELETE CASCADE ON UPDATE CASCADE,
                 ADD CONSTRAINT `fk_experiments_revisions_users_userid` FOREIGN KEY (`userid`) REFERENCES `users`(`userid`) ON DELETE CASCADE ON UPDATE CASCADE;';

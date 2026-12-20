@@ -13,27 +13,46 @@ declare(strict_types=1);
 namespace Elabftw\Models\Links;
 
 use Elabftw\Enums\Action;
+use Elabftw\Enums\ContainerDeletionReason;
 use Elabftw\Enums\EntityType;
 use Elabftw\Enums\Metadata as MetadataEnum;
+use Elabftw\Enums\AccessType;
 use Elabftw\Enums\State;
 use Elabftw\Enums\Units;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\QueryParamsInterface;
+use Elabftw\Models\Changelog;
+use Elabftw\Models\Config;
 use Elabftw\Models\Experiments;
 use Elabftw\Models\Items;
 use Elabftw\Models\ItemsTypes;
 use Elabftw\Models\StorageUnits;
+use Elabftw\Models\Teams;
+use Elabftw\Models\Users\AnonymousUser;
+use Elabftw\Params\ContentParams;
 use Override;
 use PDO;
+use Throwable;
 
+use function array_column;
+use function array_key_exists;
 use function intval;
 use function json_encode;
+use function mb_strlen;
+use function number_format;
+use function sprintf;
+use function trim;
+use function _;
 
 /**
  * All about containers links with entities
  */
 abstract class AbstractContainersLinks extends AbstractLinks
 {
+    // keep in sync with the maxlength attribute on the modal input and maxLength in the api doc
+    private const int MAX_DELETION_COMMENT_LENGTH = 255;
+
     #[Override]
     public function getApiPath(): string
     {
@@ -46,6 +65,10 @@ abstract class AbstractContainersLinks extends AbstractLinks
     #[Override]
     public function readAll(?QueryParamsInterface $queryParams = null): array
     {
+        // the storage locations are not shown to anonymous users, even on a public entry: same as the page and the storage endpoints
+        if ($this->Entity->Users instanceof AnonymousUser) {
+            return array();
+        }
         // do not ORDER BY entity.date as items_types don't have date column
         $sql = 'SELECT
             main.id,
@@ -71,11 +94,10 @@ abstract class AbstractContainersLinks extends AbstractLinks
         $this->Db->execute($req);
 
         $results = $req->fetchAll();
-        // Note: currently it's easier to loop on the storage and do a readOne() rather than include the full_path here
-        $StorageUnits = new StorageUnits($this->Entity->Users, false);
+        // all the paths in one query instead of a readOne() per container
+        $fullPaths = new StorageUnits($this->Entity->Users, false)->readFullPaths(array_column($results, 'storage_id'));
         foreach ($results as &$result) {
-            $StorageUnits->setId($result['storage_id']);
-            $result['full_path'] = $StorageUnits->readOne()['full_path'];
+            $result['full_path'] = $fullPaths[$result['storage_id']] ?? '';
         }
         return $results;
     }
@@ -113,12 +135,13 @@ abstract class AbstractContainersLinks extends AbstractLinks
 
     // Copy Containers from one entity to another
     #[Override]
-    public function duplicate(int $id, int $newId, bool $fromTemplate = false): int
+    public function duplicate(int $id, int $newId, bool $fromTemplate = false, bool $toTemplate = false): int
     {
-        $table = $fromTemplate ? $this->getTemplateTable() : $this->getTable();
-        $sql = 'INSERT IGNORE INTO ' . $this->getTable() . ' (item_id, storage_id, qty_stored, qty_unit)
+        $sourceTable = $fromTemplate ? $this->getTemplateTable() : $this->getTable();
+        $targetTable = $toTemplate ? $this->getTemplateTable() : $this->getTable();
+        $sql = 'INSERT IGNORE INTO ' . $targetTable . ' (item_id, storage_id, qty_stored, qty_unit)
             SELECT :new_id, storage_id, qty_stored, qty_unit
-            FROM ' . $table . '
+            FROM ' . $sourceTable . '
             WHERE item_id = :old_id';
         $req = $this->Db->prepare($sql);
         $req->bindParam(':new_id', $newId, PDO::PARAM_INT);
@@ -140,19 +163,70 @@ abstract class AbstractContainersLinks extends AbstractLinks
     #[Override]
     public function patch(Action $action, array $params): array
     {
-        //$this->canOrExplode(AccessType::Write);
-        if ($params['qty_stored']) {
+        $this->Entity->canOrExplode(AccessType::Write);
+        $before = $this->readOne();
+        // a deletion reason cannot travel on a DELETE, so it comes as a PATCH with a body
+        if ($action === Action::Destroy) {
+            $this->destroyWithReason($params);
+            return $before;
+        }
+        if (isset($params['storage_id'])) {
+            $this->moveToStorage((int) $params['storage_id']);
+        }
+        $qtyGiven = array_key_exists('qty_stored', $params) && $params['qty_stored'] !== null && $params['qty_stored'] !== '';
+        $unitGiven = array_key_exists('qty_unit', $params) && $params['qty_unit'] !== null && $params['qty_unit'] !== '';
+        if ($qtyGiven) {
             $this->update('qty_stored', $params['qty_stored']);
         }
-        if ($params['qty_unit']) {
+        if ($unitGiven) {
             $this->update('qty_unit', $params['qty_unit']);
         }
-        return $this->readOne();
+
+        // Compare persisted values after database normalization, such as DECIMAL rounding.
+        $after = $this->readOne();
+        $beforeQty = number_format((float) $before['qty_stored'], 2, '.', '');
+        $afterQty = number_format((float) $after['qty_stored'], 2, '.', '');
+        $qtyChanged = $qtyGiven && $afterQty !== $beforeQty;
+        $unitChanged = $unitGiven
+            && (string) $after['qty_unit'] !== (string) $before['qty_unit'];
+
+        if ($qtyChanged || $unitChanged) {
+            $containerId = (int) $after['id'];
+            $storagePath = $this->getStoragePath((int) $after['storage_id']);
+            if ($qtyChanged) {
+                new Changelog($this->Entity)->create(new ContentParams(
+                    'container_qty_changed',
+                    sprintf(
+                        'Quantity changed from "%s" to "%s" at "%s" (container #%d)',
+                        $beforeQty,
+                        $afterQty,
+                        $storagePath,
+                        $containerId,
+                    ),
+                ));
+            }
+            if ($unitChanged) {
+                new Changelog($this->Entity)->create(new ContentParams(
+                    'container_unit_changed',
+                    sprintf(
+                        'Unit changed from "%s" to "%s" at "%s" (container #%d)',
+                        $before['qty_unit'],
+                        $after['qty_unit'],
+                        $storagePath,
+                        $containerId,
+                    ),
+                ));
+            }
+        }
+        return $after;
     }
 
     #[Override]
     public function readOne(): array
     {
+        if ($this->Entity->Users instanceof AnonymousUser) {
+            throw new ForbiddenException();
+        }
         $sql = 'SELECT
             main.id,
             main.qty_stored,
@@ -162,43 +236,38 @@ abstract class AbstractContainersLinks extends AbstractLinks
             main.created_at,
             main.modified_at
             FROM ' . $this->getTable() . ' AS main
-            WHERE main.id = :id;';
+            WHERE main.id = :id AND main.item_id = :item_id;';
         $req = $this->Db->prepare($sql);
         $req->bindParam(':id', $this->id, PDO::PARAM_INT);
+        $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
         $this->Db->execute($req);
         return $this->Db->fetch($req);
     }
 
     public function update(
         string $column,
-        int|string $value,
+        int|float|string $value,
     ): bool {
-        if ($column !== 'qty_stored' && $column !== 'qty_unit') {
+        if ($column !== 'qty_stored' && $column !== 'qty_unit' && $column !== 'storage_id') {
             throw new ImproperActionException('Invalid update target');
         }
         $sql = sprintf(
-            'UPDATE %s SET %s = :value WHERE id = :id',
+            'UPDATE %s SET %s = :value WHERE id = :id AND item_id = :item_id',
             $this->getTable(),
             $column,
         );
         $req = $this->Db->prepare($sql);
         $req->bindParam(':id', $this->id, PDO::PARAM_INT);
+        $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
         $req->bindParam(':value', $value);
 
         return $this->Db->execute($req);
     }
 
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
-        $this->Entity->canOrExplode('write');
-        $this->Entity->touch();
-
-        $sql = 'DELETE FROM ' . $this->getTable() . ' WHERE id = :id AND item_id = :item_id';
-        $req = $this->Db->prepare($sql);
-        $req->bindParam(':id', $this->id, PDO::PARAM_INT);
-        $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
-        return $this->Db->execute($req);
+        return $this->destroyWithReason(array(), viaDeleteVerb: true);
     }
 
     public function destroyAll(): bool
@@ -209,6 +278,16 @@ abstract class AbstractContainersLinks extends AbstractLinks
         return $this->Db->execute($req);
     }
 
+    // used in show & view to count how many containers belong to selected entries
+    public function countContainersForEntity(): int
+    {
+        $sql = 'SELECT COUNT(*) FROM ' . $this->getTable() . ' WHERE item_id = :item_id';
+        $req = $this->Db->prepare($sql);
+        $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
+        $this->Db->execute($req);
+        return (int) $req->fetchColumn();
+    }
+
     #[Override]
     public function isSelfLinkViaMetadata(string $extraFieldKey, string $targetId): bool
     {
@@ -217,14 +296,14 @@ abstract class AbstractContainersLinks extends AbstractLinks
         $jsonPath = sprintf(
             '$.%s.%s.type',
             MetadataEnum::ExtraFields->value,
-            json_encode($extraFieldKey, JSON_HEX_APOS | JSON_THROW_ON_ERROR)
+            json_encode($extraFieldKey, JSON_THROW_ON_ERROR)
         );
         $sql = sprintf(
-            "SELECT metadata->>'%s' FROM %s WHERE id = :id",
-            $jsonPath,
+            'SELECT JSON_UNQUOTE(JSON_EXTRACT(metadata, :json_path)) FROM %s WHERE id = :id',
             $this->Entity->entityType->value,
         );
         $req = $this->Db->prepare($sql);
+        $req->bindValue(':json_path', $jsonPath);
         $req->bindParam(':id', $this->Entity->id, PDO::PARAM_INT);
         $this->Db->execute($req);
         $extraFieldType = $req->fetchColumn();
@@ -233,20 +312,54 @@ abstract class AbstractContainersLinks extends AbstractLinks
             && $this->Entity->id === intval($targetId);
     }
 
-    public function createWithQuantity(float $qty, string $unit): int
+    /**
+     * $enforceCapacity is only ever false for bulk importers, which turn one request into
+     * many containers and have no way to report a per-container rejection. See the CSV importer.
+     */
+    public function createWithQuantity(float $qty, string $unit, bool $enforceCapacity = true): int
     {
-        $this->Entity->touch();
+        $this->Entity->canOrExplode(AccessType::Write);
 
-        // use IGNORE to avoid failure due to a key constraint violations
-        $sql = 'INSERT IGNORE INTO ' . $this->getTable() . ' (item_id, storage_id, qty_stored, qty_unit)
-            VALUES(:item_id, :storage, :qty_stored, :qty_unit)';
-        $req = $this->Db->prepare($sql);
-        $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
-        $req->bindParam(':storage', $this->id, PDO::PARAM_INT);
-        $req->bindParam(':qty_stored', $qty);
-        $req->bindParam(':qty_unit', $unit);
+        // the guard's row lock has to be held until this insert commits, so both live in one transaction
+        $this->Db->beginTransaction();
+        try {
+            if ($enforceCapacity) {
+                new StorageUnits($this->Entity->Users, false)->assertHasRoom(
+                    $this->id ?? throw new ImproperActionException('Missing storage unit id'),
+                );
+            }
+            $this->Entity->touch();
 
-        $this->Db->execute($req);
+            // use IGNORE to avoid failure due to a key constraint violations
+            $sql = 'INSERT IGNORE INTO ' . $this->getTable() . ' (item_id, storage_id, qty_stored, qty_unit)
+                VALUES(:item_id, :storage, :qty_stored, :qty_unit)';
+            $req = $this->Db->prepare($sql);
+            $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
+            $req->bindParam(':storage', $this->id, PDO::PARAM_INT);
+            $req->bindParam(':qty_stored', $qty);
+            $req->bindParam(':qty_unit', $unit);
+
+            $this->Db->execute($req);
+
+            // INSERT IGNORE inserts nothing on a FK violation; only log a real insert
+            if ($req->rowCount() > 0) {
+                $containerId = $this->Db->lastInsertId();
+                new Changelog($this->Entity)->create(new ContentParams(
+                    'container_created',
+                    sprintf(
+                        'Added container with %s %s at "%s" (container #%d)',
+                        number_format((float) $qty, 2, '.', ''),
+                        $unit,
+                        $this->getStoragePath($this->id),
+                        $containerId,
+                    ),
+                ));
+            }
+            $this->Db->commit();
+        } catch (Throwable $e) {
+            $this->Db->rollBack();
+            throw $e;
+        }
 
         return $this->id;
     }
@@ -296,13 +409,144 @@ abstract class AbstractContainersLinks extends AbstractLinks
         return 'containers2items';
     }
 
+    private function destroyWithReason(array $params, bool $viaDeleteVerb = false): bool
+    {
+        $this->Entity->canOrExplode(AccessType::Write);
+        // read details for the changelog before the row is deleted; a container that is
+        // already gone answers 404, so a failed deletion is never reported as a success
+        $current = $this->readOne();
+        $storagePath = $this->getStoragePath((int) $current['storage_id']);
+        // resolve before the DELETE: a missing reason must not destroy anything
+        $reasonSuffix = $this->deletionReasonSuffix($params, $viaDeleteVerb);
+        $this->Entity->touch();
+
+        // the row and its audit entry go together: a lost changelog must not leave a deleted container behind
+        $this->Db->beginTransaction();
+        try {
+            $sql = 'DELETE FROM ' . $this->getTable() . ' WHERE id = :id AND item_id = :item_id';
+            $req = $this->Db->prepare($sql);
+            $req->bindParam(':id', $this->id, PDO::PARAM_INT);
+            $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
+            $result = $this->Db->execute($req);
+
+            if ($req->rowCount() > 0) {
+                new Changelog($this->Entity)->create(new ContentParams(
+                    'container_deleted',
+                    sprintf(
+                        'Removed container with %s %s from "%s" (container #%d)%s',
+                        $current['qty_stored'],
+                        $current['qty_unit'],
+                        $storagePath,
+                        (int) $current['id'],
+                        $reasonSuffix,
+                    ),
+                ));
+            }
+            $this->Db->commit();
+            return $result;
+        } catch (Throwable $e) {
+            $this->Db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Reason for deletion, as a suffix to the changelog line. Empty unless the team requires it.
+     */
+    private function deletionReasonSuffix(array $params, bool $viaDeleteVerb): string
+    {
+        // the setting belongs to the team that owns the entity, not to the team of whoever deletes
+        $teamConfig = new Teams($this->Entity->Users, (int) $this->Entity->entityData['team'])->teamArr;
+        if (empty($teamConfig['capture_container_deletion_reason'])) {
+            return '';
+        }
+        $rawReason = $params['deletion_reason'] ?? null;
+        if ($rawReason === null || $rawReason === '') {
+            // DELETE has no body to carry a reason: point at the verb that does, and at a stale page reload
+            throw new ImproperActionException($viaDeleteVerb
+                ? _('A reason is required to delete a container. Use PATCH with action "destroy", or reload the page.')
+                : _('A reason is required to delete a container.'));
+        }
+        // anything non numeric casts to 0, which matches no case
+        $reason = ContainerDeletionReason::tryFrom((int) $rawReason)
+            ?? throw new ImproperActionException(_('Invalid reason for deleting a container.'));
+        // stored as typed: the changelog cell is escaped when rendered, so purifying here would double encode
+        $comment = trim((string) ($params['deletion_comment'] ?? ''));
+        // reject rather than truncate: a silently shortened audit record is worse than a refused deletion
+        if (mb_strlen($comment) > self::MAX_DELETION_COMMENT_LENGTH) {
+            throw new ImproperActionException(sprintf(
+                _('Input is too long. Maximum length is %d characters.'),
+                self::MAX_DELETION_COMMENT_LENGTH,
+            ));
+        }
+        if ($reason->requiresComment() && $comment === '') {
+            throw new ImproperActionException(_('Please describe the reason for deleting this container.'));
+        }
+        return sprintf(' (%s)', $comment === '' ? $reason->toHuman() : $reason->toHuman() . ': ' . $comment);
+    }
+
+    private function moveToStorage(int $newStorageId): void
+    {
+        if ($newStorageId <= 0) {
+            throw new ImproperActionException('Invalid storage_id');
+        }
+        $current = $this->readOne();
+        $oldStorageId = (int) $current['storage_id'];
+        // a no-op move must return before the capacity guard below, or the container
+        // would be counted as an occupant of its own destination and a full location
+        // would refuse to accept the container already sitting in it
+        if ($oldStorageId === $newStorageId) {
+            return;
+        }
+
+        // resolve destination (enforces existence via readOne) and require inventory edit rights
+        $requireInventoryRights = Config::getConfig()->configArr['inventory_require_edit_rights'] === '1';
+        $Destination = new StorageUnits($this->Entity->Users, $requireInventoryRights);
+        $Destination->setId($newStorageId);
+        $Destination->canWriteOrExplode();
+        $destinationData = $Destination->readOne();
+
+        // resolve old full_path for the changelog
+        $oldPath = $this->getStoragePath($oldStorageId);
+
+        // a move is an add to the destination; the source is never checked, as freeing a slot needs no permission
+        $this->Db->beginTransaction();
+        try {
+            $Destination->assertHasRoom($newStorageId);
+            $this->update('storage_id', $newStorageId);
+            $this->Entity->touch();
+
+            new Changelog($this->Entity)->create(new ContentParams(
+                'container_moved',
+                sprintf(
+                    'From "%s" to "%s" (container #%d)',
+                    $oldPath,
+                    $destinationData['full_path'] ?? '',
+                    $this->id ?? -1,
+                ),
+            ));
+            $this->Db->commit();
+        } catch (Throwable $e) {
+            $this->Db->rollBack();
+            throw $e;
+        }
+    }
+
+    // full_path for changelog messages; read-only, so no edit rights required
+    private function getStoragePath(int $storageId): string
+    {
+        $Storage = new StorageUnits($this->Entity->Users, false);
+        $Storage->setId($storageId);
+        return $Storage->readOne()['full_path'] ?? '';
+    }
+
     /**
      * Copy the links of an item into our entity
      * Also copy links of an experiment into our entity unless it is a template
      */
     private function import(): int
     {
-        $this->Entity->canOrExplode('write');
+        $this->Entity->canOrExplode(AccessType::Write);
 
         // the :item_id of the SELECT will be the same for all rows: our current entity id
         // use IGNORE to avoid failure due to a key constraint violations

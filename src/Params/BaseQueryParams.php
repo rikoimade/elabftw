@@ -21,6 +21,12 @@ use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Services\Check;
 use Symfony\Component\HttpFoundation\InputBag;
 use Override;
+use PDOStatement;
+
+use function array_map;
+use function explode;
+use function implode;
+use function sprintf;
 
 /**
  * This class holds the values for limit, offset, order and sort
@@ -34,6 +40,7 @@ class BaseQueryParams implements QueryParamsInterface
         public int $limit = 0,
         public int $offset = 0,
         public array $states = array(State::Normal),
+        public bool $full = false,
     ) {
         if ($query !== null) {
             if ($query->has('limit')) {
@@ -94,7 +101,16 @@ class BaseQueryParams implements QueryParamsInterface
     }
 
     #[Override]
+    public function bindFilterValues(PDOStatement $req): void {}
+
+    #[Override]
     public function setSkipOrderPinned(bool $value): void {}
+
+    #[Override]
+    public function getExtraFieldsColumns(): array
+    {
+        return array();
+    }
 
     #[Override]
     public function getQuery(): InputBag
@@ -106,6 +122,18 @@ class BaseQueryParams implements QueryParamsInterface
     public function getLimit(): int
     {
         return $this->limit;
+    }
+
+    #[Override]
+    public function getOffset(): int
+    {
+        return $this->offset;
+    }
+
+    #[Override]
+    public function getSkipOrderPinned(): bool
+    {
+        return false;
     }
 
     #[Override]
@@ -132,6 +160,20 @@ class BaseQueryParams implements QueryParamsInterface
     #[Override]
     public function getStatesSql(string $tableName): string
     {
-        return sprintf(' AND %s.state IN (%s)', $tableName, implode(', ', array_map(fn($state) => $state->value, $this->states)));
+        return self::statesToSql($tableName, $this->states);
+    }
+
+    public static function statesToSql(string $tableName, array $states): string
+    {
+        if (empty($states)) {
+            return '';
+        }
+        return sprintf(' AND %s.state IN (%s)', $tableName, implode(', ', array_map(fn($state) => $state->value, $states)));
+    }
+
+    #[Override]
+    public function isFull(): bool
+    {
+        return $this->full;
     }
 }

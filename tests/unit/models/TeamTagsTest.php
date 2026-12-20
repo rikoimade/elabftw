@@ -12,9 +12,15 @@ declare(strict_types=1);
 namespace Elabftw\Models;
 
 use Elabftw\Enums\Action;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Models\Users\Users;
+use Elabftw\Params\TagParam;
 use Elabftw\Traits\TestsUtilsTrait;
+
+use function array_column;
+use function bin2hex;
+use function count;
+use function random_bytes;
 
 class TeamTagsTest extends \PHPUnit\Framework\TestCase
 {
@@ -49,11 +55,47 @@ class TeamTagsTest extends \PHPUnit\Framework\TestCase
         // TODO test with query
     }
 
+    public function testReadSuggestions(): void
+    {
+        $prefix = 'suggest-' . bin2hex(random_bytes(4));
+        $this->TeamTags->postAction(Action::Create, array('tag' => $prefix . '-a'));
+        $this->TeamTags->postAction(Action::Create, array('tag' => $prefix . '-b'));
+        $this->TeamTags->postAction(Action::Create, array('tag' => $prefix . '-c'));
+
+        $tags = array_column($this->TeamTags->readSuggestions(array($prefix . '-b'), $prefix), 'tag');
+        $this->assertSame(array($prefix . '-a', $prefix . '-c'), $tags);
+        $this->assertCount(1, $this->TeamTags->readSuggestions(array(), $prefix, 1));
+        $this->assertCount(3, $this->TeamTags->readSuggestions(array(), $prefix));
+    }
+
+    public function testDeletedEntitiesAreNotCounted(): void
+    {
+        $Experiments = $this->getFreshExperiment();
+        $Tags = new Tags($Experiments);
+        $tagId = $Tags->postAction(Action::Create, array('tag' => 'deleted entity count ' . bin2hex(random_bytes(8))));
+        $this->TeamTags->setId($tagId);
+
+        $this->assertSame(1, (int) $this->TeamTags->readOne()['item_count']);
+
+        $Experiments->patch(Action::Destroy, array());
+
+        $this->assertSame(0, (int) $this->TeamTags->readOne()['item_count']);
+
+        foreach ($this->TeamTags->readAll() as $tag) {
+            if ((int) $tag['id'] !== $tagId) {
+                continue;
+            }
+            $this->assertSame(0, (int) $tag['item_count']);
+            return;
+        }
+        $this->fail('Tag not found in team tags.');
+    }
+
     public function testNoAdmin(): void
     {
         $Users = new Users(2, 1);
         $TeamTags = new TeamTags($Users);
-        $this->expectException(IllegalActionException::class);
+        $this->expectException(ForbiddenException::class);
         $TeamTags->patch(Action::UpdateTag, array());
     }
 
@@ -61,7 +103,7 @@ class TeamTagsTest extends \PHPUnit\Framework\TestCase
     {
         $Users = new Users(2, 1);
         $TeamTags = new TeamTags($Users);
-        $this->expectException(IllegalActionException::class);
+        $this->expectException(ForbiddenException::class);
         $TeamTags->destroy();
     }
 
@@ -98,8 +140,43 @@ class TeamTagsTest extends \PHPUnit\Framework\TestCase
         $this->assertEquals('newcontent', $tag['tag']);
     }
 
+    public function testUpdateTagFromOtherTeam(): void
+    {
+        $attackerTag = 'cross team merge attacker';
+        $victimTag = 'cross team merge victim';
+        $this->TeamTags->create(new TagParam($attackerTag));
+
+        $VictimUser = $this->getUserInTeam(2, 1);
+        $VictimTags = new Tags($this->getFreshExperimentWithGivenUser($VictimUser));
+        $victimTagId = $VictimTags->postAction(Action::Create, array('tag' => $victimTag));
+
+        $this->TeamTags->setId($victimTagId);
+        try {
+            $this->TeamTags->patch(Action::UpdateTag, array('tag' => $attackerTag));
+            $this->fail('Cross-team tag update should be rejected.');
+        } catch (ForbiddenException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $VictimTeamTags = new TeamTags($VictimUser, $victimTagId);
+        $this->assertSame($victimTag, $VictimTeamTags->readOne()['tag']);
+        $this->assertSame($victimTagId, (int) $VictimTags->readAll()[0]['tag_id']);
+    }
+
     public function testDestroy(): void
     {
         $this->assertTrue($this->TeamTags->destroy());
+    }
+
+    public function testDestroyTagFromOtherTeam(): void
+    {
+        $tag = 'cross team test';
+        // create the tag in team 1
+        $id = $this->TeamTags->create(new TagParam($tag));
+        $this->TeamTags->setId($id);
+        // now we try and delete it from team 2
+        new TeamTags($this->getUserInTeam(2, 1), $id)->destroy();
+        // tag has not been destroyed: we can still read it
+        $this->assertSame($tag, $this->TeamTags->readOne()['tag']);
     }
 }

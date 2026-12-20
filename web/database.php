@@ -14,7 +14,6 @@ namespace Elabftw\Elabftw;
 
 use Elabftw\Controllers\DatabaseController;
 use Elabftw\Enums\EntityType;
-use Elabftw\Exceptions\AppException;
 use Elabftw\Models\Items;
 use Elabftw\Services\AccessKeyHelper;
 use Elabftw\Services\Filter;
@@ -40,9 +39,7 @@ try {
             $bypassReadPermission = true;
         }
     }
-    $Response = new DatabaseController($App, new Items($App->Users, $id, bypassReadPermission: $bypassReadPermission))->getResponse();
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
+    $Response = new DatabaseController($App, new Items($App->Users, $id, bypassReadPermission: $bypassReadPermission, withChangelog: false))->getResponse();
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

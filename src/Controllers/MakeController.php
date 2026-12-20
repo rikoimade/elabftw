@@ -18,7 +18,7 @@ use Elabftw\Enums\Classification;
 use Elabftw\Enums\EntityType;
 use Elabftw\Enums\ExportFormat;
 use Elabftw\Enums\ReportScopes;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\MpdfProviderInterface;
 use Elabftw\Interfaces\ZipMakerInterface;
@@ -26,11 +26,13 @@ use Elabftw\Make\MakeCsv;
 use Elabftw\Make\MakeEln;
 use Elabftw\Make\MakeElnHtml;
 use Elabftw\Make\MakeJson;
+use Elabftw\Make\MakeFullJson;
 use Elabftw\Make\MakeMultiPdf;
 use Elabftw\Make\MakePdf;
 use Elabftw\Make\MakeProcurementRequestsCsv;
 use Elabftw\Make\MakeQrPdf;
 use Elabftw\Make\MakeQrPng;
+use Elabftw\Make\MakeQrSvg;
 use Elabftw\Make\MakeSchedulerReport;
 use Elabftw\Make\MakeStreamZip;
 use Elabftw\Make\ReportsHandler;
@@ -39,18 +41,26 @@ use Elabftw\Models\Items;
 use Elabftw\Models\ProcurementRequests;
 use Elabftw\Models\Scheduler;
 use Elabftw\Models\Teams;
+use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Services\MpdfProvider;
 use Elabftw\Services\MpdfQrProvider;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use DateTimeImmutable;
+use Elabftw\Factories\CompoundsFactory;
+use Elabftw\Models\Instance2Rors;
+use Elabftw\Models\Teams2Rors;
+use Elabftw\Models\Users2Rors;
 use ValueError;
 use ZipStream\ZipStream;
 use Override;
 
 use function array_map;
 use function count;
+use function explode;
+use function sprintf;
+use function str_starts_with;
 
 /**
  * Create zip, csv, pdf or report
@@ -89,13 +99,38 @@ final class MakeController extends AbstractController
                 return new MakeCsv($this->entityArr)->getResponse();
 
             case ExportFormat::Eln:
-                return $this->makeStreamZip(new MakeEln(App::getDefaultLogger(), $this->getZipStreamLib(), $this->requester, $this->entityArr));
+                return $this->makeStreamZip(new MakeEln(
+                    App::getDefaultLogger(),
+                    $this->getZipStreamLib(),
+                    $this->requester,
+                    $this->entityArr,
+                    new Instance2Rors(),
+                    new Teams2Rors($this->requester->getTeam(), false),
+                    new Users2Rors($this->requester->getUserid(), false),
+                    CompoundsFactory::getCompounds($this->requester),
+                    includeLinkedEntities: $this->shouldIncludeLinkedEntities(),
+                    includeChangelog: $this->shouldIncludeChangelog(),
+                    includePermissions: $this->Request->query->getBoolean('permissions'),
+                ));
 
             case ExportFormat::ElnHtml:
-                return new MakeElnHtml(App::getDefaultLogger(), $this->getZipStreamLib(), $this->requester, $this->entityArr)->getResponse();
+                return new MakeElnHtml(
+                    App::getDefaultLogger(),
+                    $this->getZipStreamLib(),
+                    $this->requester,
+                    $this->entityArr,
+                    new Instance2Rors(),
+                    new Teams2Rors($this->requester->getTeam(), false),
+                    new Users2Rors($this->requester->getUserid(), false),
+                    CompoundsFactory::getCompounds($this->requester),
+                )->getResponse();
 
             case ExportFormat::Json:
-                return new MakeJson($this->entityArr)->getResponse();
+                $includeChangelog = $this->shouldIncludeChangelog();
+                $Maker = $this->Request->query->getBoolean('fulljson')
+                  ? new MakeFullJson($this->entityArr, $includeChangelog)
+                  : new MakeJson($this->entityArr, $includeChangelog);
+                return $Maker->getResponse();
 
             case ExportFormat::PdfA:
                 $this->pdfa = true;
@@ -107,6 +142,7 @@ final class MakeController extends AbstractController
                 return (new MakeQrPdf($this->getMpdfProvider(), $this->requester, $this->entityArr))->getResponse();
 
             case ExportFormat::QrPng:
+            case ExportFormat::QrSvg:
                 $withTitle = true;
                 // this is needed or omitting the query param will result in false, but we want the default to be with the title
                 if ($this->Request->query->has('withTitle')) {
@@ -114,7 +150,17 @@ final class MakeController extends AbstractController
                 }
                 // only works for 1 entry
                 if (count($this->entityArr) !== 1) {
-                    throw new ImproperActionException('QR PNG format is only suitable for one ID.');
+                    throw new ImproperActionException(sprintf('QR %s format is only suitable for one ID.', $format === ExportFormat::QrSvg ? 'SVG' : 'PNG'));
+                }
+                if ($format === ExportFormat::QrSvg) {
+                    return new MakeQrSvg(
+                        $this->entityArr[0],
+                        $this->Request->query->getInt('size'),
+                        $withTitle,
+                        $this->Request->query->getInt('titleLines'),
+                        $this->Request->query->getInt('titleChars'),
+                        $this->Request->query->getInt('titleFontSize'),
+                    )->getResponse();
                 }
                 return (new MakeQrPng(
                     new MpdfQrProvider(),
@@ -135,17 +181,21 @@ final class MakeController extends AbstractController
                 return $this->makeZip();
 
             default:
-                throw new IllegalActionException('Bad make format value');
+                throw new ImproperActionException('Bad make format value');
         }
     }
 
-    private function shouldIncludeChangelog(): bool
+    private function shouldIncludeChangelog(bool $default = false): bool
     {
-        $includeChangelog =  $this->pdfa;
         if ($this->Request->query->has('changelog')) {
-            $includeChangelog = $this->Request->query->getBoolean('changelog');
+            return $this->Request->query->getBoolean('changelog');
         }
-        return $includeChangelog;
+        return $default;
+    }
+
+    private function shouldIncludeLinkedEntities(): bool
+    {
+        return $this->Request->query->getBoolean('links');
     }
 
     private function populateSlugs(): void
@@ -163,7 +213,7 @@ final class MakeController extends AbstractController
         } elseif ($this->Request->query->has('owner')) {
             // only admin can export a user, or it is ourself
             if (!$this->requester->isAdminOf($this->Request->query->getInt('owner'))) {
-                throw new IllegalActionException('User tried to export another user but is not admin.');
+                throw new ForbiddenException('User tried to export another user but is not admin.');
             }
             $targetUserid = $this->Request->query->getInt('owner');
             $entity = $entityType->toInstance($this->requester);
@@ -171,13 +221,13 @@ final class MakeController extends AbstractController
         } elseif ($this->Request->query->has('id')) {
             $idArr = array_map(
                 fn(string $id): int => (int) $id,
-                explode(' ', $this->Request->query->getString('id')),
+                explode('+', $this->Request->query->getString('id')),
             );
         }
         foreach ($idArr as $id) {
             try {
                 $this->entityArr[] = $entityType->toInstance($this->requester, $id);
-            } catch (IllegalActionException) {
+            } catch (ForbiddenException) {
                 continue;
             }
         }
@@ -185,7 +235,7 @@ final class MakeController extends AbstractController
         // generate audit log event if exporting more than $threshold entries
         $count = count($this->entityArr);
         if ($count > self::AUDIT_THRESHOLD) {
-            AuditLogs::create(new Export($this->requester->userid ?? 0, $count));
+            AuditLogs::create(new Export($this->requester->getUserid(), $count));
         }
     }
 
@@ -197,15 +247,22 @@ final class MakeController extends AbstractController
     private function makePdf(): Response
     {
         $log = App::getDefaultLogger();
+        $instance2Rors = new Instance2Rors();
+        $teams2Rors = new Teams2Rors($this->requester->getTeam());
+        $users2Rors = new Users2Rors($this->requester->getUserid());
         $classification = Classification::tryFrom($this->Request->query->getInt('classification', Classification::None->value)) ?? Classification::None;
         if (count($this->entityArr) === 1) {
-            return (new MakePdf($log, $this->getMpdfProvider(), $this->requester, $this->entityArr, $this->shouldIncludeChangelog(), $classification))->getResponse();
+            return (new MakePdf($log, $this->getMpdfProvider(), $this->requester, $this->entityArr, $instance2Rors, $teams2Rors, $users2Rors, $this->shouldIncludeChangelog($this->pdfa), $this->shouldIncludeLinkedEntities(), $classification))->getResponse();
         }
-        return (new MakeMultiPdf($log, $this->getMpdfProvider(), $this->requester, $this->entityArr, $this->shouldIncludeChangelog()))->getResponse();
+        return (new MakeMultiPdf($log, $this->getMpdfProvider(), $this->requester, $this->entityArr, $instance2Rors, $teams2Rors, $users2Rors, $this->shouldIncludeChangelog(), $this->shouldIncludeLinkedEntities(), $classification))->getResponse();
     }
 
     private function makeSchedulerReport(): Response
     {
+        // bookings are internal team data: the scheduler is not available to anonymous visitors
+        if ($this->requester instanceof AnonymousUser) {
+            throw new ForbiddenException();
+        }
         $defaultStart = '2018-12-23T00:00:00+01:00';
         $defaultEnd = '2119-12-23T00:00:00+01:00';
 

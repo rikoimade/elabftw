@@ -13,17 +13,29 @@ declare(strict_types=1);
 namespace Elabftw\Models;
 
 use Elabftw\AuditEvent\ActionRequested as AuditEventActionRequested;
+use Elabftw\Elabftw\Permissions;
 use Elabftw\Enums\Action;
 use Elabftw\Enums\RequestableAction;
 use Elabftw\Enums\State;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Models\Notifications\ActionRequested;
+use Elabftw\Models\Users\AuthenticatedUser;
 use Elabftw\Models\Users\Users;
 use Elabftw\Params\ContentParams;
+use Elabftw\Params\Guard;
 use Elabftw\Traits\SetIdTrait;
 use Override;
 use PDO;
+
+use function _;
+use function array_column;
+use function array_map;
+use function array_merge;
+use function in_array;
+use function preg_replace;
+use function sprintf;
+use function strtolower;
 
 /**
  * Request action for users
@@ -61,17 +73,25 @@ final class RequestActions extends AbstractRest
 
     public function readAllFull(): array
     {
-        return array_map(function (array $action): array {
-            $Requester = new Users($action['requester_userid']);
-            $action['requester_fullname'] = $Requester->userData['fullname'];
-            $Target = new Users($action['target_userid']);
-            $action['target_fullname'] = $Target->userData['fullname'];
+        $actions = $this->readAll();
+        // all the names in one query instead of loading two users per action
+        $fullnames = array_column(
+            $this->requester->readFullnamesFromIds(array_merge(
+                array_column($actions, 'requester_userid'),
+                array_column($actions, 'target_userid'),
+            )),
+            'fullname',
+            'userid',
+        );
+        return array_map(function (array $action) use ($fullnames): array {
+            $action['requester_fullname'] = $fullnames[$action['requester_userid']] ?? '';
+            $action['target_fullname'] = $fullnames[$action['target_userid']] ?? '';
             $action['description'] = RequestableAction::from($action['action'])->toHuman();
             $action['target'] = strtolower(RequestableAction::from($action['action'])->name);
             /** @psalm-suppress PossiblyNullArgument */
             $action['action'] = _(preg_replace('/([a-z])([A-Z])/', '${1} ${2}', RequestableAction::from($action['action'])->name));
             return $action;
-        }, $this->readAll());
+        }, $actions);
     }
 
     #[Override]
@@ -80,11 +100,12 @@ final class RequestActions extends AbstractRest
         $sql = sprintf(
             'SELECT id, created_at, requester_userid, target_userid, entity_id, action, state
                 FROM %s_request_actions
-                WHERE id = :id',
+                WHERE id = :id AND entity_id = :entity_id',
             $this->entity->entityType->value
         );
         $req = $this->Db->prepare($sql);
         $req->bindParam(':id', $this->id, PDO::PARAM_INT);
+        $req->bindParam(':entity_id', $this->entity->id, PDO::PARAM_INT);
         $this->Db->execute($req);
 
         return $this->Db->fetch($req);
@@ -93,6 +114,18 @@ final class RequestActions extends AbstractRest
     #[Override]
     public function postAction(Action $action, array $reqBody): int
     {
+        $entityData = $this->entity->readOne();
+        $targetUserId = Guard::getNonZeroPositiveIntValueOfRequiredParam('target_userid', $reqBody);
+        $targetUser = new AuthenticatedUser($targetUserId);
+        // Use the entity's team context only if the target has an active membership in it.
+        if (in_array($entityData['team'], $targetUser->getActiveTeamIds(), true)) {
+            $targetUser = new AuthenticatedUser($targetUserId, $entityData['team']);
+        }
+        // Check the target's own permissions, without inheriting the requester's bypass flags.
+        if (!new Permissions($targetUser, $entityData)->forEntity()->read) {
+            throw new ImproperActionException(_('Recipient user does not have read access to this entry.'));
+        }
+
         $sql = sprintf(
             'SELECT CAST(count(*) AS UNSIGNED) AS `count`
                 FROM  %s_request_actions
@@ -105,7 +138,7 @@ final class RequestActions extends AbstractRest
         );
         $req = $this->Db->prepare($sql);
         $req->bindParam(':requester_userid', $this->requester->userData['userid'], PDO::PARAM_INT);
-        $req->bindParam(':target_userid', $reqBody['target_userid'], PDO::PARAM_INT);
+        $req->bindValue(':target_userid', $targetUserId, PDO::PARAM_INT);
         $req->bindParam(':entity_id', $this->entity->id, PDO::PARAM_INT);
         $req->bindParam(':action', $reqBody['target_action'], PDO::PARAM_INT);
         $req->bindValue(':state', State::Normal->value, PDO::PARAM_INT);
@@ -121,7 +154,7 @@ final class RequestActions extends AbstractRest
         );
         $req = $this->Db->prepare($sql);
         $req->bindParam(':requester_userid', $this->requester->userData['userid'], PDO::PARAM_INT);
-        $req->bindParam(':target_userid', $reqBody['target_userid'], PDO::PARAM_INT);
+        $req->bindValue(':target_userid', $targetUserId, PDO::PARAM_INT);
         $req->bindParam(':entity_id', $this->entity->id, PDO::PARAM_INT);
         $req->bindParam(':action', $reqBody['target_action'], PDO::PARAM_INT);
         $this->Db->execute($req);
@@ -130,14 +163,15 @@ final class RequestActions extends AbstractRest
         $action = RequestableAction::from((int) $reqBody['target_action']);
 
         $Notifications = new ActionRequested(
+            $targetUser,
             $this->requester,
             $action,
             $this->entity,
         );
-        $Notifications->create((int) $reqBody['target_userid']);
-        $event = new AuditEventActionRequested($this->requester->userData['userid'], (int) $reqBody['target_userid'], $this->entity->id, $this->entity->entityType, $action);
+        $Notifications->create();
+        $event = new AuditEventActionRequested($this->requester->userData['userid'], $targetUserId, $this->entity->id, $this->entity->entityType, $action);
         AuditLogs::create($event);
-        $changelogValue = sprintf('%s (target userid: %d)', $event->getBody(), (int) $reqBody['target_userid']);
+        $changelogValue = sprintf('%s (target userid: %d)', $event->getBody(), $targetUserId);
         new Changelog($this->entity)->create(new ContentParams('action_requested', $changelogValue));
 
         return $actionId;
@@ -175,7 +209,7 @@ final class RequestActions extends AbstractRest
     }
 
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
         $sql = sprintf(
             'DELETE FROM %s_request_actions WHERE id = :id

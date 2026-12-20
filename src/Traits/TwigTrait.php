@@ -12,8 +12,8 @@ declare(strict_types=1);
 
 namespace Elabftw\Traits;
 
-use Elabftw\Elabftw\App;
-use Elabftw\Elabftw\FsTools;
+use Elabftw\Elabftw\BuildInfo;
+use Elabftw\Storage\Cache\TwigCache;
 use jblond\TwigTrans\Translation;
 use Twig\Environment;
 use Twig\Extension\DebugExtension;
@@ -23,12 +23,18 @@ use Twig\TwigFilter;
 use Twig\TwigFunction;
 
 use function dirname;
+use function microtime;
 
 /**
  * To get Twig
  */
 trait TwigTrait
 {
+    protected function getCacheDir(): string
+    {
+        return TwigCache::getFolder();
+    }
+
     /**
      * Prepare the Twig object
      */
@@ -39,7 +45,7 @@ trait TwigTrait
 
         $options = array(
             // use local cache
-            'cache' => FsTools::getCacheFolder('twig'),
+            'cache' => $this->getCacheDir(),
             // debug mode means the cache is not used (useful in dev of course)
             'debug' => $debug,
         );
@@ -49,7 +55,6 @@ trait TwigTrait
         // custom twig filters
         $filterOptions = array('is_safe' => array('html'));
         $msgFilter = new TwigFilter('msg', '\Elabftw\Elabftw\TwigFilters::displayMessage', $filterOptions);
-        $mdFilter = new TwigFilter('md2html', '\Elabftw\Elabftw\Tools::md2html', $filterOptions);
         $bytesFilter = new TwigFilter('formatBytes', '\Elabftw\Elabftw\Tools::formatBytes', $filterOptions);
         $extFilter = new TwigFilter('getExt', '\Elabftw\Elabftw\Tools::getExt', $filterOptions);
         $metadataFilter = new TwigFilter('formatMetadata', '\Elabftw\Elabftw\TwigFilters::formatMetadata', $filterOptions);
@@ -58,6 +63,7 @@ trait TwigTrait
         $toIconFilter = new TwigFilter('toIcon', '\Elabftw\Elabftw\TwigFilters::toIcon', $filterOptions);
         $jsonDecodFilter = new TwigFilter('jsonDecode', '\Elabftw\Elabftw\TwigFilters::jsonDecode', $filterOptions);
         $any2StringFilter = new TwigFilter('any2string', '\Elabftw\Elabftw\TwigFilters::any2String', $filterOptions);
+        $userid2fullname = new TwigFilter('userid2fullname', '\Elabftw\Elabftw\TwigFilters::userid2fullname', $filterOptions);
         // |trans filter
         $transFilter = new TwigFilter(
             'trans',
@@ -76,8 +82,8 @@ trait TwigTrait
         $memoryUsage = new TwigFunction('memoryUsage', '\Elabftw\Elabftw\TwigFunctions::getMemoryUsage');
         $envAsBool = new TwigFunction('envAsBool', '\Elabftw\Elabftw\TwigFunctions::envAsBool');
         $numberOfQueries = new TwigFunction('numberOfQueries', '\Elabftw\Elabftw\TwigFunctions::getNumberOfQueries');
+        $serverTimezone = new TwigFunction('serverTimezone', '\Elabftw\Elabftw\TwigFunctions::getServerTimezone');
         $ext2icon = new TwigFunction('ext2icon', '\Elabftw\Elabftw\Extensions::getIconFromExtension');
-        $sortIcon = new TwigFunction('sortIcon', '\Elabftw\Elabftw\TwigFunctions::getSortIcon');
         $getExtendedSearchExample = new TwigFunction('getExtendedSearchExample', '\Elabftw\Elabftw\TwigFunctions::getExtendedSearchExample');
 
         // load the i18n extension for using the translation tag for twig
@@ -91,7 +97,6 @@ trait TwigTrait
         }
 
         $TwigEnvironment->addFilter($msgFilter);
-        $TwigEnvironment->addFilter($mdFilter);
         $TwigEnvironment->addFilter($bytesFilter);
         $TwigEnvironment->addFilter($extFilter);
         $TwigEnvironment->addFilter($metadataFilter);
@@ -100,6 +105,7 @@ trait TwigTrait
         $TwigEnvironment->addFilter($toIconFilter);
         $TwigEnvironment->addFilter($jsonDecodFilter);
         $TwigEnvironment->addFilter($any2StringFilter);
+        $TwigEnvironment->addFilter($userid2fullname);
         $TwigEnvironment->addFilter($transFilter);
         $TwigEnvironment->addFilter($toDatetimeFilter);
         $TwigEnvironment->addFilter($isInJsonArray);
@@ -112,14 +118,17 @@ trait TwigTrait
         $TwigEnvironment->addFunction($memoryUsage);
         $TwigEnvironment->addFunction($envAsBool);
         $TwigEnvironment->addFunction($numberOfQueries);
+        $TwigEnvironment->addFunction($serverTimezone);
         $TwigEnvironment->addFunction($ext2icon);
-        $TwigEnvironment->addFunction($sortIcon);
         $TwigEnvironment->addFunction($getExtendedSearchExample);
 
         // use the image BUILD_ID to use as parameter for loading assets
         // this helps with busting the cache in browsers
-        $elabimgBuildId = getenv('ELABIMG_BUILD_ID') ?: App::INSTALLED_VERSION;
-        $TwigEnvironment->addGlobal('v', $elabimgBuildId);
+        // in dev we use something that changes every time instead
+        $TwigEnvironment->addGlobal(
+            'v',
+            $debug ? (string) microtime(true) : BuildInfo::ID,
+        );
 
         return $TwigEnvironment;
     }

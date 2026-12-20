@@ -14,7 +14,8 @@ namespace Elabftw\Controllers;
 
 use Elabftw\Models\AbstractStatus;
 use Override;
-use Symfony\Component\HttpFoundation\InputBag;
+
+use function array_merge;
 
 /**
  * For {experiments|resources}-status.php
@@ -31,7 +32,7 @@ abstract class AbstractStatusController extends AbstractHtmlController
         return array_merge(
             parent::getData(),
             array(
-                'statusArr' => $Status->readAll($Status->getQueryParams(new InputBag(array('limit' => 9999)))),
+                'statusArr' => $Status->selectAll(),
             ),
         );
     }

@@ -14,14 +14,26 @@ describe('Experiments', () => {
     cy.get('.overlay').first().should('be.visible').should('contain', 'Saved');
     cy.get('div.tags').contains('some tag').should('exist');
 
+    // open suggested tags
+    cy.get('[data-cy="tagsMenu"] > summary').click();
+    cy.get('[data-cy="tagsMenu"]').should('have.attr', 'open');
+    // click outside
+    cy.get('#createTagInput').click();
+    cy.get('[data-cy="tagsMenu"]').should('not.have.attr', 'open');
+
     // delete tag
     cy.on('window:confirm', () => { return true; });
     cy.contains('some tag').click();
     cy.get('div.tags').contains('some tag').should('not.exist');
 
     // create step
-    cy.get('#addStepInput').type('some step');
-    cy.get('[data-action="create-step"').click();
+    cy.get('#stepsDiv .add-step-toggle').first().click();
+    cy.get('#stepsDiv .add-step-form:not([hidden])').within(() => {
+      cy.get('input[name="step"]')
+        .should('be.visible')
+        .type('some step');
+      cy.get('[data-action="create-step"]').click();
+    });
     cy.get('.step-static').should('contain', 'some step');
 
     // complete step
@@ -33,11 +45,12 @@ describe('Experiments', () => {
     // delete step
     cy.get('[data-action="destroy-step"]').click();
     cy.contains('some step').should('not.exist');
+    cy.get('#stepsDiv').should('not.contain.text', 'Default group');
   };
 
   const entityComment = () => {
     // go in view mode
-    cy.get('[title="View mode"]').click();
+    cy.get('[data-action="update-entity-body"][data-redirect="view"]').click();
     cy.url().should('include', 'mode=view');
 
     cy.get('#commentsCreateArea').type('This is a very nice experiment');
@@ -63,22 +76,28 @@ describe('Experiments', () => {
   };
 
   const entityDestroy = () => {
-    cy.get('button[title="More options"]').click()
-      .get('button[data-action="destroy"]').click();
+    cy.get('button[title="More options"]').click();
+    cy.get('button[data-action="toggle-modal"][data-target="deleteSelectedEntitiesModal"]').click();
+    cy.get('button[data-action="delete-selected-entities"]').should('be.disabled');
+    // the delete button for some use-cases is voluntarily delayed for 2.5s
+    cy.wait(2500);
+    cy.get('button[data-action="delete-selected-entities"]').should('not.be.disabled').click();
   };
 
-  const entityCatStat = (category: string, categoryTarget: string, statusTarget: string) => {
-    // change category
-    cy.get('.malleableCategory').click();
-    cy.get(`select:has(option:selected:contains("${category}"))`).first().select(`${categoryTarget}`);
-    // blur to validate
-    cy.get('body').click(0, 0);
-    cy.get('.overlay').first().should('be.visible').should('contain', 'Saved');
-    // change status
-    cy.get('.malleableStatus').click();
-    cy.get('select:has(option:selected:contains("Not set"))').first().select(`${statusTarget}`);
-    cy.get('body').click(0, 0);
-    cy.get('.overlay').first().should('be.visible').should('contain', 'Saved');
+  // pick a category and a status with the mouse only, then reload so the next steps start from a clean page
+  const entityCatStat = (categoryTarget: string, statusTarget: string) => {
+    cy.get('[data-cy="category-picker-btn"]').click();
+    cy.contains('.catstat-picker .ts-dropdown .option', categoryTarget).click();
+    cy.get('[data-cy="category-picker-btn"]').should('contain', categoryTarget);
+
+    cy.get('[data-cy="status-picker-btn"]').click();
+    cy.contains('.catstat-picker .ts-dropdown .option', statusTarget).click();
+    cy.get('[data-cy="status-picker-btn"]').should('contain', statusTarget);
+
+    // both were saved
+    cy.reload();
+    cy.get('[data-cy="category-picker-btn"]').should('contain', categoryTarget);
+    cy.get('[data-cy="status-picker-btn"]').should('contain', statusTarget);
   };
 
   it('Create a resource category', () => {
@@ -92,9 +111,39 @@ describe('Experiments', () => {
     //cy.get('#catStatDiv').should('contain', catname);
   });
 
+  it('Preview resource category colors', () => {
+    const catname = `Cypress preview ${Date.now()}`;
+    cy.visit('/resources-categories.php');
+    // create our own category so this test can run standalone
+    cy.get('[data-target="createCatStatModal"]').click();
+    cy.get('#createCatStatName').should('be.visible').type(catname);
+    cy.get('[data-action="create-catstat"]').click();
+
+    cy.get(`[data-cy="expcatName"][value="${catname}"]`)
+      .closest('[data-catstat-row]')
+      .as('categoryRow');
+
+    // preview reacts immediately to the color inputs
+    cy.get('@categoryRow').find('[data-target="color"]').invoke('val', '#ffffff').trigger('input');
+    cy.get('@categoryRow').find('[data-target="color_fg"]').invoke('val', '#000000').trigger('input');
+
+    cy.get('@categoryRow').find('[data-catstat-preview]')
+      .should('contain', catname)
+      .and('have.css', 'background-color', 'rgb(255, 255, 255)')
+      .and('have.css', 'color', 'rgb(0, 0, 0)');
+
+    cy.get('@categoryRow').find('[data-catstat-contrast]')
+      .should('contain', 'AAA 21.0:1');
+
+    // cleanup
+    cy.on('window:confirm', () => true);
+    cy.get('@categoryRow').find('[data-action="destroy-catstat"]').click();
+  });
+
   it('Create and edit an experiment', () => {
     cy.createEntity('experiment', 'Cypress created experiment').then(() => {
-      entityCatStat('Not set', 'Demo', 'Success');
+      cy.get('[data-cy="entity-type-label"]').should('be.visible').invoke('text').should('match', /^Experiment #\d+$/);
+      entityCatStat('Demo', 'Success');
       entityEdit();
       entityComment();
       entityDuplicate();
@@ -106,13 +155,35 @@ describe('Experiments', () => {
 
   it('Create and edit an item', () => {
     cy.createEntity('item', 'Cypress created resource').then(() => {
-      entityCatStat('Not set', 'Justice', 'In stock');
+      cy.get('[data-cy="entity-type-label"]').should('be.visible').invoke('text').should('match', /^Resource #\d+$/);
+      entityCatStat('Justice', 'In stock');
       entityEdit();
       entityComment();
       entityDuplicate();
       entityDestroy();
       entityRestore('database.php');
       entityList('database.php');
+    });
+  });
+
+  it('Jump from a step to its link in the main text', () => {
+    cy.request('POST', '/api/v2/experiments', { title: `Cypress step link ${Date.now()}` }).then(resp => {
+      cy.extractIdFromLocation(resp).then(id => {
+        // one step inserted in the main text, one not
+        cy.request('POST', `/api/v2/experiments/${id}/steps`, { body: 'linked step' }).then(stepResp => {
+          cy.extractIdFromLocation(stepResp).then(stepId => {
+            cy.request('POST', `/api/v2/experiments/${id}/steps`, { body: 'other step' });
+            cy.request('PATCH', `/api/v2/experiments/${id}`, {
+              body: `<p>Intro</p><p><a href="?mode=view&amp;id=${id}&amp;highlightstep=${stepId}#step_view_${stepId}">linked step</a></p>`,
+            });
+            cy.visit(`/experiments.php?mode=view&id=${id}`);
+            cy.get('[data-action="scroll-to-step-in-body"]').should('have.length', 1)
+              .and('have.attr', 'data-stepid', String(stepId))
+              .click();
+            cy.get('#body_view a.highlighted').should('contain', 'linked step');
+          });
+        });
+      });
     });
   });
 
@@ -131,9 +202,12 @@ describe('Experiments', () => {
   const entityRestore = (publicUrl: string) => {
     cy.visit(`/${publicUrl}`);
     cy.htmlvalidate();
-    cy.get('button[title="Show more filters"]').click();
+    cy.get('[aria-label="Show more filters"]').click();
     // filter deleted items
     cy.get('select[name="state"]').select('3');
+    cy.get('[data-cy="moreFiltersMenu"]').should('have.attr', 'open');
+    cy.get('.sidebar-page-title [aria-current="page"]').click();
+    cy.get('[data-cy="moreFiltersMenu"]').should('not.have.attr', 'open');
     // restore
     cy.get('[data-action="restore-entity-showmode"]').first().click();
     cy.get('.overlay').first().should('be.visible').should('contain', 'Saved');

@@ -10,10 +10,8 @@
   .cancel-button {
     cursor: pointer;
 
-    &:hover {
-      i {
-        color: var(--dangerred) !important;
-      }
+    &:hover i {
+      color: var(--dangerred) !important;
     }
   }
 
@@ -42,5 +40,16 @@
   &:not(:checked) > label:hover::before,
   &:not(:checked) > label:hover ~ label::before {
     color: var(--gold);
+  }
+}
+
+/* SHOW MODE */
+.rating-show {
+  background-color: var(--lightgold);
+  color: var(--darkgold);
+  font-size: 85%;
+
+  i {
+    color: var(--darkgold);
   }
 }

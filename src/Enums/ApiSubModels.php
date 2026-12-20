@@ -19,6 +19,7 @@ use function array_map;
 
 enum ApiSubModels: string
 {
+    case Branding = 'branding';
     case Comments = 'comments';
     case CompoundsLinks = 'compounds_links';
     case Containers = 'containers';
@@ -26,21 +27,28 @@ enum ApiSubModels: string
     case ExperimentsLinks = 'experiments_links';
     case ExperimentsStatus = 'experiments_status';
     case Events = 'events';
+    case GhsStatements = 'ghs_statements';
     case ResourcesCategories = 'resources_categories';
     case IdpsCerts = 'certs';
     case IdpsEndpoints = 'endpoints';
     case ItemsLinks = 'items_links';
     case ItemsStatus = 'items_status';
     case Notifications = 'notifications';
+    case Recurrences = 'recurrences';
     case ProcurementRequests = 'procurement_requests';
     case RequestActions = 'request_actions';
+    case Reactions = 'reactions';
     case Revisions = 'revisions';
+    case Rors = 'rors';
     case SigKeys = 'sig_keys';
     case Status = 'status';
+    case StepGroups = 'step_groups';
     case Steps = 'steps';
     case Tags = 'tags';
     case Teamgroups = 'teamgroups';
+    case UploadGroups = 'upload_groups';
     case Uploads = 'uploads';
+    case Webhooks = 'webhooks';
 
     public static function validSubModelsForEndpoint(ApiEndpoint $apiEndpoint): array
     {
@@ -49,10 +57,12 @@ enum ApiSubModels: string
             ApiEndpoint::Items,
             ApiEndpoint::ItemsTypes,
             ApiEndpoint::ExperimentsTemplates => self::getAbstractEntityCases(),
+            ApiEndpoint::Compounds => self::getCompoundsCases(),
             ApiEndpoint::Teams => self::getTeamsCases(),
             ApiEndpoint::Users => self::getUsersCases(),
             ApiEndpoint::Event => self::getSchedulerCases(),
             ApiEndpoint::Idps => self::getIdpsCases(),
+            ApiEndpoint::Instance => self::getInstanceCases(),
             default => throw new ImproperActionException('Incorrect endpoint.'),
         };
     }
@@ -67,11 +77,24 @@ enum ApiSubModels: string
                 self::CompoundsLinks,
                 self::ItemsLinks,
                 self::RequestActions,
+                self::Reactions,
                 self::Revisions,
+                self::StepGroups,
                 self::Steps,
                 self::Containers,
                 self::Tags,
+                self::UploadGroups,
                 self::Uploads,
+            ),
+        );
+    }
+
+    private static function getCompoundsCases(): array
+    {
+        return array_map(
+            fn(self $case): string => $case->value,
+            array(
+                self::GhsStatements,
             ),
         );
     }
@@ -86,9 +109,11 @@ enum ApiSubModels: string
                 self::ResourcesCategories,
                 self::ItemsStatus,
                 self::ProcurementRequests,
+                self::Rors,
                 self::Status,
                 self::Tags,
                 self::Teamgroups,
+                self::Webhooks,
             ),
         );
     }
@@ -101,7 +126,9 @@ enum ApiSubModels: string
                 self::Notifications,
                 self::RequestActions,
                 self::SigKeys,
+                self::Rors,
                 self::Uploads,
+                self::Webhooks,
             ),
         );
     }
@@ -112,6 +139,7 @@ enum ApiSubModels: string
             fn(self $case): string => $case->value,
             array(
                 self::Notifications,
+                self::Recurrences,
             ),
         );
     }
@@ -123,6 +151,18 @@ enum ApiSubModels: string
             array(
                 self::IdpsCerts,
                 self::IdpsEndpoints,
+            ),
+        );
+    }
+
+    private static function getInstanceCases(): array
+    {
+        return array_map(
+            fn(self $case): string => $case->value,
+            array(
+                self::Branding,
+                self::Rors,
+                self::Webhooks,
             ),
         );
     }

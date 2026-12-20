@@ -10,7 +10,7 @@
  */
 import { ApiC } from './api';
 import i18next from './i18n';
-import { Action, FileType, Method } from './interfaces';
+import { Action, FileType } from './interfaces';
 import { rememberLastSelected, selectLastSelected } from './localStorage';
 import { notify } from './notify';
 import { entity } from './getEntity';
@@ -19,7 +19,9 @@ import { on } from './handlers';
 import $ from 'jquery';
 import JsonEditorHelper from './JsonEditorHelper.class';
 import { Metadata } from './Metadata.class';
-import { ExtraFieldInputType, ValidMetadata } from './metadataInterfaces';
+import { ExtraFieldInputType } from './metadataInterfaces';
+import type { ValidMetadata } from './metadataInterfaces';
+import { showModal } from './common';
 
 async function saveDspaceIdAsExtraField(itemUuid: string): Promise<void> {
   const MetadataC = new Metadata(entity, new JsonEditorHelper(entity));
@@ -75,12 +77,8 @@ on('export-to-dspace', async (el, event: Event) => {
     { key: 'dc.description.abstract', value: params['abstract'] },
   ];
   const oldHTML = mkSpin(btn);
-  const prevNotifOnSaved = ApiC.notifOnSaved;
-  const prevNotifOnError = ApiC.notifOnError;
   try {
-    ApiC.notifOnSaved = false;
-    ApiC.notifOnError = false;
-    const res = await ApiC.send(Method.PATCH, 'dspace', { collection: params['collection'], metadata, entity, format});
+    const res = await ApiC.patch('dspace', { notifOnSaved: 0, notifOnError: 0, collection: params['collection'], metadata, entity, format});
     const data = await res.json();
     const itemPublicUrl = data.publicUrl;
     await saveDspaceIdAsExtraField(itemPublicUrl);
@@ -89,15 +87,14 @@ on('export-to-dspace', async (el, event: Event) => {
   } catch (e) {
     notify.error(e);
   } finally {
-    ApiC.notifOnSaved = prevNotifOnSaved;
-    ApiC.notifOnError = prevNotifOnError;
     mkSpinStop(btn, oldHTML);
   }
 });
 
 // populate lists with tomSelect on modal show
 on('open-dspace-modal', async () => {
-  $('#dspaceExportModal').modal('toggle');
+  // don't focus on first text input because it's too low: real first input is a select
+  showModal('#dspaceExportModal');
   const collectionSelect = document.getElementById('dspaceCollection') as HTMLSelectElement & { tomselect?: TomSelect };
   const typeSelect = document.getElementById('dspaceType') as HTMLSelectElement & { tomselect?: TomSelect };
   collectionSelect.innerHTML = `<option disabled selected>${i18next.t('loading')}...</option>`;

@@ -5,12 +5,10 @@
  * @license AGPL-3.0
  * @package elabftw
  */
-import {
-  addAutocompleteToExtraFieldsKeyInputs,
-  normalizeFieldName,
-} from './misc';
+import { normalizeFieldName } from './misc';
 import { autoResize, Metadata } from './Metadata.class';
-import { ValidMetadata, ExtraFieldInputType } from './metadataInterfaces';
+import { ExtraFieldInputType } from './metadataInterfaces';
+import type { ValidMetadata } from './metadataInterfaces';
 import JsonEditorHelper from './JsonEditorHelper.class';
 import { JsonEditorActions } from './JsonEditorActions.class';
 import { ApiC } from './api';
@@ -43,6 +41,8 @@ function toggleContentDiv(key: string) {
   keys.filter(k => k !== key).forEach(k => {
     document.getElementById('newFieldContentDiv_' + k).toggleAttribute('hidden', true);
   });
+  // the empty value switch only applies to dropdown and radio
+  document.getElementById('emptyValueDiv').toggleAttribute('hidden', key !== 'selectradio');
 }
 
 if (document.getElementById('metadataDiv') && entity.id) {
@@ -59,7 +59,6 @@ if (document.getElementById('metadataDiv') && entity.id) {
 
   const saveButton = document.querySelector('[data-action="save-new-field"]') as HTMLButtonElement;
   const editButton = document.querySelector('[data-action="edit-extra-field"]') as HTMLButtonElement;
-  const multiSelectDiv = document.getElementById('allowMultiSelectDiv');
 
   // Add click listener and do action based on which element is clicked
   document.querySelector('.real-container').addEventListener('click', event => {
@@ -95,14 +94,12 @@ if (document.getElementById('metadataDiv') && entity.id) {
         // set field type
         const fieldTypeSelect = document.getElementById('newFieldTypeSelect') as HTMLSelectElement;
         fieldTypeSelect.value = fieldType as string;
-        // type may be null due to json editing,if null return a default value
-        if (fieldType === ExtraFieldInputType.Select && multiSelectDiv.hidden) {
-          multiSelectDiv.removeAttribute('hidden');
-        }
         // prefill switches
         (document.getElementById('blankValueOnDuplicateSwitch') as HTMLInputElement).checked = !!fieldData.blank_value_on_duplicate;
         (document.getElementById('requiredSwitch') as HTMLInputElement).checked = !!fieldData.required;
         (document.getElementById('newFieldAllowMultiSelect') as HTMLInputElement).checked = !!fieldData.allow_multi_values;
+        const currentValue = Array.isArray(fieldData.value) ? fieldData.value[0] : fieldData.value;
+        (document.getElementById('newFieldEmptyValueCheckbox') as HTMLInputElement).checked = !currentValue;
 
         let containerId, sourceArray, toggleDiv;
         // same behaviour is applied for select, radio and number. Only div name is different
@@ -146,11 +143,13 @@ if (document.getElementById('metadataDiv') && entity.id) {
         } else if (fieldType === ExtraFieldInputType.Checkbox) {
           toggleContentDiv('checkbox');
           const checkboxSelect = document.getElementById('newFieldCheckboxDefaultSelect') as HTMLSelectElement;
-          checkboxSelect.value = fieldData.value === 'on' ? 'checked' : 'unchecked';
+          const fieldValue = Array.isArray(fieldData.value) ? fieldData.value[0] ?? '' : fieldData.value;
+          checkboxSelect.value = fieldValue === 'on' ? 'checked' : 'unchecked';
         } else {
           // Default handling for simple text-based inputs
           const fieldValueTextArea = document.getElementById('newFieldValueTextArea') as HTMLTextAreaElement;
-          fieldValueTextArea.value = fieldData.value || '';
+          const fieldValue = Array.isArray(fieldData.value) ? fieldData.value[0] ?? '' : fieldData.value;
+          fieldValueTextArea.value = String(fieldValue ?? '');
         }
 
         fieldGroupSelect.value = fieldData.group_id ?? '-1';
@@ -187,17 +186,14 @@ if (document.getElementById('metadataDiv') && entity.id) {
           (div as HTMLDivElement).hidden = true;
         });
       document.getElementById('newFieldContentDiv_text').hidden = false;
-      multiSelectDiv.setAttribute('hidden', 'hidden');
+      document.getElementById('emptyValueDiv').hidden = true;
       clearForm();
     });
-
-    addAutocompleteToExtraFieldsKeyInputs();
 
     // when the type is selected, the default value input's type is changed to match
     document.getElementById('newFieldTypeSelect').addEventListener('change', event => {
       const fieldType = (event.target as HTMLSelectElement).value;
       const valueInput = document.getElementById('newFieldValueInput');
-      multiSelectDiv.setAttribute('hidden', 'hidden');
 
       switch (fieldType as ExtraFieldInputType) {
       case ExtraFieldInputType.Date:
@@ -213,7 +209,6 @@ if (document.getElementById('metadataDiv') && entity.id) {
         toggleContentDiv('classic');
         break;
       case ExtraFieldInputType.Select:
-        multiSelectDiv.removeAttribute('hidden');
         toggleContentDiv('selectradio');
         break;
       case ExtraFieldInputType.Radio:
@@ -290,16 +285,17 @@ if (document.getElementById('metadataDiv') && entity.id) {
           // build the new field
           const field = {};
           field['type'] = (document.getElementById('newFieldTypeSelect') as HTMLSelectElement).value;
-          let fieldValue: string;
+          let fieldValue = '';
           if (field['type'] === ExtraFieldInputType.Text) {
             fieldValue = textAreaField.value.trim();
-          } else if (['date', 'datetime-local', 'email', 'time', 'url'].includes(field['type'])) {
+          } else if (['date', 'datetime-local', 'email', 'time', 'url', 'experiments', 'items', 'users', 'compounds'].includes(field['type'])) {
             fieldValue = (document.getElementById('newFieldValueInput') as HTMLInputElement).value.trim();
           } else if (['select', 'radio'].includes(field['type'])) {
             field['options'] = [];
             document.getElementById('choicesInputDiv').querySelectorAll('input').forEach(opt => field['options'].push(opt.value));
-            // just take the first one as selected value
-            fieldValue = field['options'][0];
+            // take the first one as selected value, unless user wants to start empty
+            const startEmpty = (document.getElementById('newFieldEmptyValueCheckbox') as HTMLInputElement).checked;
+            fieldValue = startEmpty ? '' : field['options'][0];
           } else if (field['type'] === ExtraFieldInputType.Number) {
             fieldValue = (document.getElementById('newFieldValueInput') as HTMLInputElement).value;
             field['units'] = [];
@@ -319,7 +315,8 @@ if (document.getElementById('metadataDiv') && entity.id) {
           } else if (field['type'] === ExtraFieldInputType.Checkbox) {
             fieldValue = (document.getElementById('newFieldCheckboxDefaultSelect') as HTMLSelectElement).value === 'checked' ? 'on' : '';
           }
-          field['value'] = fieldValue || '';
+          const allowMultiValues = (document.getElementById('newFieldAllowMultiSelect') as HTMLInputElement).checked;
+          field['value'] = allowMultiValues ? [fieldValue || ''] : (fieldValue || '');
           // get the description
           if ((document.getElementById('newFieldDescriptionInput') as HTMLInputElement).value) {
             field['description'] = (document.getElementById('newFieldDescriptionInput') as HTMLInputElement).value.trim();
@@ -331,7 +328,7 @@ if (document.getElementById('metadataDiv') && entity.id) {
           if ((document.getElementById('requiredSwitch') as HTMLInputElement).checked) {
             field['required'] = true;
           }
-          if ((document.getElementById('newFieldAllowMultiSelect') as HTMLInputElement).checked) {
+          if (allowMultiValues) {
             field['allow_multi_values'] = true;
           }
           if (grpSel.value !== '-1') {
@@ -350,7 +347,10 @@ if (document.getElementById('metadataDiv') && entity.id) {
             // and finally close the modal
             $('#fieldBuilderModal').modal('toggle');
             // focus on the newly added element
-            document.querySelector(`[data-name="${fieldKey}"`).scrollIntoView({behavior: 'smooth'});
+            document.querySelector(`#metadataDiv [data-name="${CSS.escape(fieldKey)}"]`)?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'center',
+            });
           });
         });
       // EDIT EXTRA FIELD
@@ -385,6 +385,9 @@ if (document.getElementById('metadataDiv') && entity.id) {
           if (fieldDescriptionInput.value) {
             field['description'] = fieldDescriptionInput.value.trim();
           }
+          // start empty means no value at all, so the previous selection is not kept
+          const startEmpty = [ExtraFieldInputType.Select, ExtraFieldInputType.Radio].includes(field['type'])
+            && (document.getElementById('newFieldEmptyValueCheckbox') as HTMLInputElement).checked;
           // handle values depending on type
           if (field['type'] === ExtraFieldInputType.Text) {
             field['value'] = textAreaField.value.trim();
@@ -397,16 +400,16 @@ if (document.getElementById('metadataDiv') && entity.id) {
             const val = (el?.value ?? '').trim();
             field['value'] = val || prevField?.value || '';
           } else if ([ExtraFieldInputType.Select, ExtraFieldInputType.Radio].includes(field['type'])) {
-            const prevVal = prevField?.value || '';
+            const prevVal = Array.isArray(prevField?.value) ? prevField.value[0] ?? '' : (prevField?.value || '');
             field['options'] = [];
             document.getElementById('choicesInputDiv').querySelectorAll('input').forEach(opt => {
               const val = (opt as HTMLInputElement).value.trim();
               if (val) field['options'].push(val);
             });
             // keep old value if no new option is provided
-            field['value'] = field['options'].includes(prevVal) ? prevVal : (field['options'][0] || '');
+            field['value'] = startEmpty ? '' : (field['options'].includes(prevVal) ? prevVal : (field['options'][0] || ''));
           } else if (field['type'] === ExtraFieldInputType.Number) {
-            const prevVal = prevField?.value || '';
+            const prevVal = Array.isArray(prevField?.value) ? prevField.value[0] ?? '' : (prevField?.value || '');
             const val = (document.getElementById('newFieldValueInput') as HTMLInputElement).value.trim();
             field['value'] = val || prevVal;
             field['units'] = [];
@@ -432,8 +435,32 @@ if (document.getElementById('metadataDiv') && entity.id) {
             const el = document.getElementById(id) as HTMLInputElement | null;
             if (el?.checked) field[key] = true;
           }
-          // preserve readonly
+
+          const allowMultiValues = (document.getElementById('newFieldAllowMultiSelect') as HTMLInputElement).checked;
+          const firstValue = Array.isArray(field['value']) ? field['value'][0] ?? '' : (field['value'] ?? '');
+          if (allowMultiValues) {
+            if (!startEmpty && Array.isArray(prevField?.value) && (prevField.type ?? ExtraFieldInputType.Text) === field['type']) {
+              let values = [...prevField.value];
+              if (values.length === 0) {
+                values.push(firstValue);
+              } else {
+                values[0] = firstValue;
+              }
+              if ([ExtraFieldInputType.Select, ExtraFieldInputType.Radio].includes(field['type'])) {
+                values = values.filter(value => field['options'].includes(String(value)));
+              }
+              field['value'] = values;
+            } else {
+              field['value'] = [firstValue];
+            }
+          } else if (Array.isArray(field['value'])) {
+            field['value'] = firstValue;
+          }
+
+          // preserve properties that aren't editable in this modal
           if (prevField?.readonly === true) field['readonly'] = true;
+          if (typeof prevField?.position === 'number') field['position'] = prevField.position;
+          if (Array.isArray(prevField?.value_labels)) field['value_labels'] = prevField.value_labels;
           // ensure the old extra field is replaced
           if (!json['extra_fields']) json['extra_fields'] = {};
           if (originalFieldKey && originalFieldKey !== newFieldKey) {
@@ -444,7 +471,10 @@ if (document.getElementById('metadataDiv') && entity.id) {
           MetadataC.update(json as ValidMetadata).then(() => {
             $('#fieldBuilderModal').modal('toggle');
             // focus on the newly added element
-            document.querySelector(`[data-name="${newFieldKey}"]`).scrollIntoView({behavior: 'smooth'});
+            document.querySelector(`#metadataDiv [data-name="${CSS.escape(newFieldKey)}"]`)?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'center',
+            });
           });
         });
       // ADD OPTION FOR SELECT OR RADIO
@@ -517,10 +547,10 @@ if (document.getElementById('metadataDiv') && entity.id) {
             const updateButton = createButton('update-fields-group', 'btn-primary');
             const deleteButton = createButton('remove-fields-group', 'btn-secondary');
             const saveIcon = document.createElement('i');
-            saveIcon.classList.add('fas', 'fa-save', 'text-white');
+            saveIcon.classList.add('fas', 'fa-save');
             updateButton.appendChild(saveIcon);
             const deleteIcon = document.createElement('i');
-            deleteIcon.classList.add('fas', 'fa-trash-alt', 'text-white');
+            deleteIcon.classList.add('fas', 'fa-trash-alt');
             deleteButton.appendChild(deleteIcon);
             // Append buttons to the appendDiv
             appendDiv.appendChild(updateButton);

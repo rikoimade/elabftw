@@ -12,7 +12,6 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
-use Elabftw\Exceptions\AppException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Exceptions\ResourceNotFoundException;
 use Elabftw\Models\Config;
@@ -21,6 +20,8 @@ use Exception;
 use OneLogin\Saml2\Error;
 use OneLogin\Saml2\Settings;
 use Symfony\Component\HttpFoundation\Response;
+
+use function implode;
 
 /**
  *  This page displays an XML file with all the settings of the Service Provider
@@ -35,7 +36,7 @@ try {
     try {
         $settingsArr = $IdpsHelper->getSettings();
     } catch (ResourceNotFoundException) {
-        throw new ImproperActionException('No Service Provider configured. Aborting.');
+        throw new ImproperActionException('No active IdP could be found. Configure at least one IdP.');
     }
 
     // Now we only validate SP settings
@@ -51,8 +52,6 @@ try {
             Error::METADATA_SP_INVALID
         );
     }
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

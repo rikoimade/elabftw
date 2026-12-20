@@ -15,7 +15,7 @@ namespace Elabftw\Models;
 use Elabftw\Enums\Action;
 use Elabftw\Enums\BinaryValue;
 use Elabftw\Enums\State;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Models\Notifications\OnboardingEmail;
@@ -27,10 +27,17 @@ use Elabftw\Services\UsersHelper;
 use Elabftw\Traits\SetIdTrait;
 use Override;
 use PDO;
-use RuntimeException;
+use PDOStatement;
 
 use function array_diff;
 use function trim;
+use function array_column;
+use function array_filter;
+use function array_intersect;
+use function array_map;
+use function array_values;
+use function implode;
+use function is_array;
 
 /**
  * All about the teams
@@ -41,12 +48,12 @@ final class Teams extends AbstractRest
 
     public array $teamArr = array();
 
-    public function __construct(public Users $Users, ?int $id = null, public bool $bypassWritePermission = false)
+    public function __construct(public Users $Users, ?int $id = null)
     {
         parent::__construct();
         $this->setId($id);
         if ($this->id) {
-            $this->teamArr = $this->readOneComplete();
+            $this->teamArr = $this->selectOne();
         }
     }
 
@@ -55,21 +62,33 @@ final class Teams extends AbstractRest
      * and the response is an array of teams, with id and name for each
      * Input can come from external auth and reference an uncreated team
      * so with this the team will be created on the fly (if it's allowed)
+     * Hidden teams stay excluded by default so external authentication cannot target them.
      */
-    public function getTeamsFromIdOrNameOrOrgidArray(array $teams, bool $allowTeamCreation = false): array
-    {
+    public function getTeamsFromIdOrNameOrOrgidArray(
+        array $teams,
+        bool $allowTeamCreation = false,
+        bool $includeHiddenTeams = false,
+    ): array {
         $res = array();
-        $sql = 'SELECT id, name FROM teams WHERE id = :query OR name = :query OR orgid = :query';
+        $visibilitySql = $includeHiddenTeams ? '' : 'visible = 1 AND ';
+        $sql = 'SELECT id, name FROM teams WHERE ' . $visibilitySql . '(id = :query OR name = :query OR orgid = :query)';
+        $existsSql = 'SELECT 1 FROM teams WHERE id = :query OR name = :query OR orgid = :query LIMIT 1';
         $req = $this->Db->prepare($sql);
+        $existsReq = $this->Db->prepare($existsSql);
         foreach ($teams as $query) {
-            $req->bindValue(':query', trim((string) $query));
+            $identifier = trim((string) $query);
+            $req->bindValue(':query', $identifier);
             $this->Db->execute($req);
             $team = $req->fetch();
             // team was not found, we need to create it, but only if we're allowed to
             if ($team === false && $allowTeamCreation === true) {
-                $this->bypassWritePermission = true;
-                $freshTeam = new self($this->Users, $this->create($query));
-                $team = $freshTeam->readOneComplete();
+                $existsReq->bindValue(':query', $identifier);
+                $this->Db->execute($existsReq);
+                // Only create if the team does not already exist, including hidden teams.
+                if ($existsReq->fetch() === false) {
+                    $freshTeam = new self($this->Users, $this->create($identifier));
+                    $team = $freshTeam->selectOne();
+                }
             }
             // this prevents adding a bool(false)
             if (is_array($team)) {
@@ -98,7 +117,13 @@ final class Teams extends AbstractRest
         $currentTeams = $UsersHelper->getTeamsIdFromUserid();
 
         $addToTeams = array_diff($teamIdArr, $currentTeams);
-        $Users2Teams->addUserToTeams($userid, $addToTeams, isValidated: $this->Users->userData['validated'] === 1);
+        $isValidated = $this->Users->userData['validated'] === 1;
+        foreach ($addToTeams as $teamId) {
+            $isAdmin = (new TeamsHelper($teamId))->isFirstUserInTeam()
+                ? BinaryValue::True
+                : BinaryValue::False;
+            $Users2Teams->create($userid, $teamId, $isAdmin, $isValidated);
+        }
         $currentTeams = $UsersHelper->getTeamsIdFromUserid();
 
         $rmFromTeams = array_diff($currentTeams, $teamIdArr);
@@ -130,13 +155,13 @@ final class Teams extends AbstractRest
         // allow sysadmin to read any team from api, but a non sysadmin can only query a team they are part of
         $TeamsHelper = new TeamsHelper($this->id ?? -1);
 
-        if (!$TeamsHelper->isUserInTeam($this->Users->userid ?? -1) && !$this->Users->userData['is_sysadmin']) {
+        if (!$TeamsHelper->isUserInTeam($this->Users->getUserid()) && !$this->Users->userData['is_sysadmin']) {
             throw new ImproperActionException('Cannot query team information if not part of that team or not Sysadmin!');
         }
-        return $this->readOneComplete();
+        return $this->selectOne();
     }
 
-    public function readOneComplete(): array
+    public function selectOne(): array
     {
         $sql = 'SELECT * FROM `teams` WHERE id = :id';
         $req = $this->Db->prepare($sql);
@@ -152,14 +177,14 @@ final class Teams extends AbstractRest
     #[Override]
     public function readAll(?QueryParamsInterface $queryParams = null): array
     {
-        if ($this->Users->requester->userData['is_sysadmin']) {
-            return $this->readAllComplete();
+        if ($this->Users->requester->isSysadmin()) {
+            return $this->selectAll();
         }
         return $this->readAllVisible();
     }
 
     // for sysadmin via api or if we need all
-    public function readAllComplete(): array
+    public function selectAll(): array
     {
         $sql = 'SELECT * FROM teams ORDER BY name ASC';
         $req = $this->Db->prepare($sql);
@@ -168,14 +193,33 @@ final class Teams extends AbstractRest
         return $req->fetchAll();
     }
 
+    /**
+     * Resolve team ids (from a permissions json) into names for display
+     * A hidden team is only resolved for its members and for Sysadmins
+     */
     public function readNamesFromIds(array $idArr): array
     {
-        if (empty($idArr)) {
+        $onlyIds = array_values(array_filter(array_map('intval', $idArr), fn(int $id): bool => $id > 0));
+        if (empty($onlyIds)) {
             return array();
         }
-        $onlyIds = array_map('intval', $idArr);
-        $sql = 'SELECT teams.name FROM teams WHERE id IN (' . implode(',', $onlyIds) . ') ORDER BY name ASC';
+        $sql = 'SELECT teams.id, teams.name FROM teams WHERE teams.id IN (' . implode(',', $onlyIds) . ')' . $this->getVisibilitySql() . ' ORDER BY teams.name ASC';
         $req = $this->Db->prepare($sql);
+        $this->bindVisibility($req);
+        $this->Db->execute($req);
+
+        return $req->fetchAll();
+    }
+
+    /**
+     * Id and name of the teams the requester can know about: visible teams and the teams they are part of
+     * A Sysadmin gets all the teams
+     */
+    public function readAllForRequester(): array
+    {
+        $sql = 'SELECT teams.id, teams.name FROM teams WHERE 1 = 1' . $this->getVisibilitySql() . ' ORDER BY teams.name ASC';
+        $req = $this->Db->prepare($sql);
+        $this->bindVisibility($req);
         $this->Db->execute($req);
 
         return $req->fetchAll();
@@ -194,7 +238,8 @@ final class Teams extends AbstractRest
     public function sendOnboardingEmailToUser(int $userid, BinaryValue $forAdmin): int
     {
         if ($this->teamArr['onboarding_email_active'] === 1) {
-            return new OnboardingEmail($this->id ?? -1, $forAdmin->toBoolean())->create($userid);
+            $targetUser = new Users($userid);
+            return new OnboardingEmail($targetUser, $this->id ?? -1, $forAdmin->toBoolean())->create();
         }
         return 0;
     }
@@ -223,8 +268,10 @@ final class Teams extends AbstractRest
      * Delete a team only if all the stats are at zero
      */
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
+        $this->canWriteOrExplode();
+
         // check for stats, should be 0
         $count = $this->getStats($this->id ?? 0);
 
@@ -308,20 +355,27 @@ final class Teams extends AbstractRest
         return $res;
     }
 
-    public function canWriteOrExplode(): void
+    public function canWrite(): bool
     {
-        if ($this->bypassWritePermission || ($this->Users->userData['is_sysadmin'] ?? 0) === 1) {
-            return;
+        if ($this->Users->isSysadmin()) {
+            return true;
         }
         if ($this->id === null) {
-            throw new RuntimeException('Cannot check permissions in team because the team id is null.');
+            return false;
         }
         $TeamsHelper = new TeamsHelper($this->id);
 
-        if ($TeamsHelper->isAdminInTeam($this->Users->userData['userid'])) {
-            return;
+        if ($TeamsHelper->isAdminInTeam($this->Users->getUserid())) {
+            return true;
         }
-        throw new IllegalActionException('User tried to update a team setting but they are not admin of that team.');
+        return false;
+    }
+
+    public function canWriteOrExplode(): void
+    {
+        if (!$this->canWrite()) {
+            throw new ForbiddenException('User tried to update a team setting but they are not admin of that team.');
+        }
     }
 
     public function create(string $name): int
@@ -352,12 +406,33 @@ final class Teams extends AbstractRest
         return $this->Db->execute($req);
     }
 
+    /**
+     * Restrict teams to the ones the requester can know about: visible teams and teams they are part of
+     * Without this, the name of hidden teams is disclosed to anyone. Sysadmins see all the teams.
+     */
+    private function getVisibilitySql(): string
+    {
+        if ($this->Users->requester->isSysadmin()) {
+            return '';
+        }
+        return ' AND (teams.visible = 1 OR teams.id IN (SELECT users2teams.teams_id FROM users2teams WHERE users2teams.users_id = :visibility_userid))';
+    }
+
+    private function bindVisibility(PDOStatement $req): void
+    {
+        if ($this->Users->requester->isSysadmin()) {
+            return;
+        }
+        $req->bindValue(':visibility_userid', $this->Users->requester->userid ?? 0, PDO::PARAM_INT);
+    }
+
     private function sendOnboardingEmails(array $userids): void
     {
         // validate that userid is part of team and active
         foreach (array_intersect(array_column($this->Users->readAllActiveFromTeam(), 'userid'), $userids) as $userid) {
+            $targetUser = new Users($userid);
             /** @psalm-suppress PossiblyNullArgument */
-            (new OnboardingEmail($this->id))->create($userid);
+            (new OnboardingEmail($targetUser, $this->id))->create();
         }
     }
 }

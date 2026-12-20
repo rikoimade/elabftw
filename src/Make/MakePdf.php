@@ -23,9 +23,14 @@ use Elabftw\Enums\Storage;
 use Elabftw\Interfaces\MpdfProviderInterface;
 use Elabftw\Models\AbstractEntity;
 use Elabftw\Models\Changelog;
+use Elabftw\Models\Config;
+use Elabftw\Models\Instance2Rors;
 use Elabftw\Models\Notifications\MathjaxFailed;
 use Elabftw\Models\Notifications\PdfAppendmentFailed;
 use Elabftw\Models\Notifications\PdfGenericError;
+use Elabftw\Models\Reactions;
+use Elabftw\Models\Teams2Rors;
+use Elabftw\Models\Users2Rors;
 use Elabftw\Models\Users\Users;
 use Elabftw\Services\Filter;
 use Elabftw\Services\Tex2Svg;
@@ -40,6 +45,17 @@ use function implode;
 use function str_replace;
 use function strlen;
 use function strtolower;
+use function base64_encode;
+use function basename;
+use function count;
+use function error_reporting;
+use function htmlspecialchars_decode;
+use function is_array;
+use function parse_str;
+use function parse_url;
+use function preg_match_all;
+use function sprintf;
+use function array_merge;
 
 /**
  * Create a pdf from an Entity
@@ -68,14 +84,26 @@ class MakePdf extends AbstractMakePdf
         MpdfProviderInterface $mpdfProvider,
         protected Users $requester,
         protected array $entityArr,
+        protected Instance2Rors $instance2Rors,
+        protected Teams2Rors $teams2Rors,
+        protected Users2Rors $users2Rors,
         bool $includeChangelog = false,
+        bool $includeLinkedEntities = true,
         Classification $classification = Classification::None,
     ) {
         parent::__construct(
             mpdfProvider: $mpdfProvider,
             includeChangelog: $includeChangelog,
+            includeLinkedEntities: $includeLinkedEntities,
             classification: $classification,
         );
+
+        if ($this->requester->userData['cjk_fonts']) {
+            // allow CJK glyphs to fall back from fonts such as monospace used by code/pre
+            $this->mpdf->useSubstitutions = true;
+            $this->mpdf->backupSubsFont[] = 'sun-exta';
+            $this->mpdf->backupSIPFont = 'sun-extb';
+        }
 
         $this->pdfa = $mpdfProvider->isPdfa();
         $this->mpdf->SetTitle($this->getTitle());
@@ -111,8 +139,8 @@ class MakePdf extends AbstractMakePdf
         // use strlen for binary data, not mb_strlen
         $this->contentSize = strlen($output);
         if ($this->errors && $this->notifications) {
-            $Notifications = new PdfGenericError();
-            $Notifications->create($this->requester->userData['userid']);
+            $Notifications = new PdfGenericError($this->requester);
+            $Notifications->create();
         }
         return $output;
     }
@@ -126,7 +154,7 @@ class MakePdf extends AbstractMakePdf
         $now = (new DateTimeImmutable())->format('Y-m-d');
         $date = $this->Entity->entityData['date'] ?? $now;
 
-        return sprintf('%s-%s.pdf', $date, Filter::forFilesystem($this->getTitle()));
+        return sprintf('%s-%s.pdf', $date, Filter::forFilesystemTitle($this->getTitle()));
     }
 
     protected function getTitle(): string
@@ -172,9 +200,10 @@ class MakePdf extends AbstractMakePdf
             if ($this->failedAppendPdfs) {
                 /** @psalm-suppress PossiblyNullArgument */
                 $this->errors[] = new PdfAppendmentFailed(
+                    $this->requester,
                     $this->Entity->id,
                     $this->Entity->entityType->toPage(),
-                    implode(', ', $this->failedAppendPdfs)
+                    implode(', ', $this->failedAppendPdfs),
                 );
             }
         }
@@ -191,9 +220,18 @@ class MakePdf extends AbstractMakePdf
         // Inform user that there was a problem with Tex rendering
         if ($Tex2Svg->mathJaxFailed) {
             /** @psalm-suppress PossiblyNullArgument */
-            $this->errors[] = new MathjaxFailed($this->Entity->id, $this->Entity->entityType->toPage());
+            $this->errors[] = new MathjaxFailed($this->requester, $this->Entity->id, $this->Entity->entityType->toPage());
         }
         return $content;
+    }
+
+    private function getRors(int $teamid, int $userid): array
+    {
+        return array_merge(
+            $this->instance2Rors->readAll(),
+            $this->teams2Rors->readAllFromId($teamid),
+            $this->users2Rors->readAllFromId($userid),
+        );
     }
 
     /**
@@ -203,17 +241,22 @@ class MakePdf extends AbstractMakePdf
     {
         $date = new DateTimeImmutable($this->Entity->entityData['date'] ?? date('Ymd'));
 
-        $locked = $this->Entity->entityData['locked'];
-        $lockerName = $this->Entity->getLockerFullname();
-        $lockDate = Filter::separateDateAndTime($this->Entity->entityData['locked_at'] ?? '');
+        $isLocked = $this->Entity->entityData['locked'] === 1;
+        $lockedAt = Filter::separateDateAndTime($this->Entity->entityData['locked_at'] ?? '');
+        if ($isLocked) {
+            $formattedLockedAt = Filter::formatLocalDate(new DateTimeImmutable($this->Entity->entityData['locked_at']));
+        }
 
-        $timestamped = $this->Entity->entityData['timestamped'];
-        $timestamperName = $this->Entity->getTimestamperFullname();
+        $isTimestamped = $this->Entity->entityData['timestamped'] === 1;
         $timestampedAt = Filter::separateDateAndTime($this->Entity->entityData['timestamped_at'] ?? '');
+        if ($isTimestamped) {
+            $formattedTimestampedAt = Filter::formatLocalDate(new DateTimeImmutable($this->Entity->entityData['timestamped_at']));
+        }
 
-        // Format date for pdf title
-        if ($this->Entity->entityData['timestamped'] === 1) {
-            $localDate = Filter::formatLocalDate(new DateTimeImmutable($this->Entity->entityData['timestamped_at']));
+        $isSigned = $this->Entity->entityData['signature_count'] > 0;
+        $signedAt = Filter::separateDateAndTime($this->Entity->entityData['last_signed_at'] ?? '');
+        if ($isSigned) {
+            $formattedSignedAt = Filter::formatLocalDate(new DateTimeImmutable($this->Entity->entityData['last_signed_at']));
         }
 
         // read the content of the thumbnail here to feed the template
@@ -226,6 +269,8 @@ class MakePdf extends AbstractMakePdf
                 $this->Entity->entityData['uploads'][$key]['base64_thumbnail'] = base64_encode($storageFs->read($thumbnail));
             }
         }
+        // the entry only has reaction summaries, and the PDF cannot load their previews from the API like a page does
+        $this->Entity->entityData['reactions'] = new Reactions($this->Entity)->readFull();
 
         $Changelog = new Changelog($this->Entity);
 
@@ -243,18 +288,21 @@ class MakePdf extends AbstractMakePdf
             'date' => $date->format('Y-m-d'),
             'entityData' => $this->Entity->entityData,
             'includeChangelog' => $this->includeChangelog,
+            'includeLinkedEntities' => $this->includeLinkedEntities,
             'ghsImagesPath' => self::GHS_FOLDER,
             'includeFiles' => $this->includeAttachments,
-            'locked' => $locked,
-            'lockDate' => $lockDate['date'],
-            'lockTime' => $lockDate['time'],
-            'lockerName' => $lockerName,
-            'timestamped' => $timestamped,
-            'timestampDate' => $timestampedAt['date'],
-            'timestampTime' => $timestampedAt['time'],
-            'timestamperName' => $timestamperName,
-            'localDate' => $localDate ?? '',
+            'isLocked' => $isLocked,
+            'lockedAt' => $lockedAt,
+            'lockDateAt' => $formattedLockedAt ?? '',
+            'isTimestamped' => $isTimestamped,
+            'timestampedAt' => $timestampedAt,
+            'formattedTimestampedAt' => $formattedTimestampedAt ?? '',
+            'isSigned' => $isSigned,
+            'signedAt' => $signedAt,
+            'formattedSignedAt' => $formattedSignedAt ?? '',
+            'pdfFooterText' => Config::getConfig()->configArr['pdf_footer_text'] ?? '',
             'pdfSig' => $this->requester->userData['pdf_sig'],
+            'rors' => $this->getRors($this->Entity->entityData['team'], $this->Entity->entityData['userid']),
             // TODO fix for templates
             'linkBaseUrl' => $baseUrls,
             'url' => sprintf('%s/%s?mode=view&id=%d', $siteUrl, $this->Entity->entityType->toPage(), $this->Entity->id ?? 0),

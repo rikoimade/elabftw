@@ -21,12 +21,15 @@ enum Action: string
     case Bloxberg = 'bloxberg';
     case ClearLockedOutDevices = 'clearlockedoutdevices';
     case Create = 'create';
+    case Calculate = 'calculate';
     case CreateFromString = 'createfromstring';
     case CreateSigkeys = 'createsigkeys';
     case Destroy = 'destroy';
     case Disable2fa = 'disable2fa';
     case Duplicate = 'duplicate';
     case Email = 'email';
+    case EmailBookers = 'emailbookers';
+    case EmailTeam = 'emailteam';
     case Finish = 'finish';
     case ForceLock = 'forcelock';
     case ForceUnlock = 'forceunlock';
@@ -40,8 +43,8 @@ enum Action: string
     case Restore = 'restore';
     case Review = 'review';
     case SendOnboardingEmails = 'sendonboardingemails';
-    case SetCanread = 'setcanread';
-    case SetCanwrite = 'setcanwrite';
+    case SetCanRead = 'setcanread';
+    case SetCanWrite = 'setcanwrite';
     case SetNextCustomId = 'setnextcustomid';
     case Sign = 'sign';
     case Test = 'test';
@@ -49,6 +52,7 @@ enum Action: string
     case Unarchive = 'unarchive';
     case Unreference = 'unreference';
     case Update = 'update';
+    case UpdateEntries = 'updateentries';
     case UpdateMetadataField = 'updatemetadatafield';
     case UpdateOwner = 'updateowner';
     case UpdatePassword = 'updatepassword';

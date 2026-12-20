@@ -13,8 +13,9 @@ namespace Elabftw\Services;
 
 use Elabftw\Enums\Action;
 use Elabftw\Enums\Usergroup;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Models\Config;
+use Elabftw\Models\Teams;
 use Elabftw\Models\Users\Users;
 use Elabftw\Traits\TestsUtilsTrait;
 
@@ -59,6 +60,33 @@ class UserCreatorTest extends \PHPUnit\Framework\TestCase
         $this->assertIsInt($UserCreator->create());
     }
 
+    public function testSysadminCanCreateUserInHiddenTeam(): void
+    {
+        $Sysadmin = new Users(1, 1);
+        $teamId = new Teams($Sysadmin)->create('Hidden team user creation');
+        $HiddenTeam = new Teams($Sysadmin, $teamId);
+        $HiddenTeam->patch(Action::Update, array('visible' => 0));
+        $userid = null;
+
+        try {
+            $UserCreator = new UserCreator($Sysadmin, array(
+                'team' => $teamId,
+                'email' => 'hidden-team-user@example.com',
+                'firstname' => 'Hidden',
+                'lastname' => 'User',
+                'usergroup' => Usergroup::User->value,
+            ));
+
+            $userid = $UserCreator->create();
+            $this->assertIsInt($userid);
+        } finally {
+            if ($userid !== null) {
+                new Users($userid, $teamId, $Sysadmin)->destroy();
+            }
+            $HiddenTeam->destroy();
+        }
+    }
+
     public function testCreateSysadminFromAdminUser(): void
     {
         $UserCreator = new UserCreator($this->getUserInTeam(2), array(
@@ -68,7 +96,7 @@ class UserCreatorTest extends \PHPUnit\Framework\TestCase
             'lastname' => 'Fontaine',
             'usergroup' => Usergroup::Sysadmin->value,
         ));
-        $this->expectException(IllegalActionException::class);
+        $this->expectException(ForbiddenException::class);
         $UserCreator->create();
     }
 
@@ -83,7 +111,7 @@ class UserCreatorTest extends \PHPUnit\Framework\TestCase
             'lastname' => 'Fontaine',
             'usergroup' => Usergroup::Sysadmin->value,
         ));
-        $this->expectException(IllegalActionException::class);
+        $this->expectException(ForbiddenException::class);
         $UserCreator->create();
     }
 }

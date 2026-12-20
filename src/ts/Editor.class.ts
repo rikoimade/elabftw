@@ -7,12 +7,17 @@
  */
 import $ from 'jquery';
 import tinymce from 'tinymce/tinymce';
-import { getTinymceBaseConfig } from './tinymce';
-import { marked } from 'marked';
-import { MathJaxObject } from 'mathjax-full/js/components/startup';
-import { Entity, Target } from './interfaces';
+import { getEditorWatermark, getTinymceBaseConfig } from './tinymce';
+import DOMPurify from 'dompurify';
+import { Marked } from 'marked';
+import type { MathJaxObject } from '@mathjax/src/js/components/startup.js';
+import { Target } from './interfaces';
+import type { Entity } from './interfaces';
 import { ApiC } from './api';
+import { displayMathExtension } from './markedDisplayMath';
 declare const MathJax: MathJaxObject;
+
+const markdown = new Marked(displayMathExtension);
 
 interface EditorInterface {
   type: string;
@@ -61,17 +66,24 @@ export class MdEditor extends Editor implements EditorInterface {
     this.typeAsInt = 2;
   }
   init(): void {
+    const watermark = getEditorWatermark();
+    if (watermark) {
+      const textarea = document.getElementById('body_area') as HTMLTextAreaElement;
+      textarea.style.backgroundImage = watermark;
+      textarea.style.backgroundRepeat = 'repeat';
+    }
     /* eslint-disable-next-line */
     ($('.markdown-textarea') as any).markdown({
       onPreview: ed => {
-        // ask mathjax to reparse the page
-        // if we call typeset directly it doesn't work
-        // so add a timeout
-        setTimeout(() => {
-          MathJax.typeset();
-        }, 1);
-        // parse with marked and return the html
-        return marked(ed.$textarea.val());
+        const html = DOMPurify.sanitize(markdown.parse(ed.$textarea.val() as string) as string);
+
+        window.setTimeout(() => {
+          void MathJax.typesetPromise().catch(error => {
+            console.error('Markdown preview MathJax error:', error);
+          });
+        }, 0);
+
+        return html;
       },
     });
   }

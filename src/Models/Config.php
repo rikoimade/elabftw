@@ -18,10 +18,13 @@ use Defuse\Crypto\Key;
 use Elabftw\AuditEvent\ConfigModified;
 use Elabftw\Elabftw\Env;
 use Elabftw\Elabftw\S3Config;
-use Elabftw\Elabftw\Update;
+use Elabftw\Elabftw\SchemaVersionChecker;
 use Elabftw\Enums\Action;
 use Elabftw\Enums\BasePermissions;
+use Elabftw\Enums\Language;
 use Elabftw\Exceptions\AppException;
+use Elabftw\Exceptions\DatabaseErrorException;
+use Elabftw\Exceptions\DatabaseNotInstalledException;
 use Elabftw\Exceptions\UnprocessableContentException;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Services\Filter;
@@ -29,8 +32,17 @@ use PDO;
 use Override;
 
 use function array_map;
+use function array_flip;
+use function array_intersect_key;
+use function asort;
+use function explode;
+use function is_string;
 use function urlencode;
 use function in_array;
+use function array_key_exists;
+use function count;
+use function sprintf;
+use function str_starts_with;
 
 /**
  * The general config table
@@ -58,7 +70,7 @@ final class Config extends AbstractRest
 
     /**
      * Insert the default values in the sql config table
-     * Only run once of first ever page load
+     * Only run once on first ever page load
      */
     public function create(): bool
     {
@@ -70,17 +82,18 @@ final class Config extends AbstractRest
             ('remember_me_checked', '1'),
             ('remember_me_allowed', '1'),
             ('lang', 'en_GB'),
+            ('allowed_unauthenticated_languages', ''),
             ('login_tries', '3'),
             ('mail_from', 'notconfigured@example.com'),
             ('proxy', ''),
             ('user_msg_need_local_account_created', ''),
-            ('smtp_address', 'mail.smtp2go.com'),
+            ('smtp_address', 'mail.example.com'),
             ('smtp_encryption', 'ssl'),
             ('smtp_password', ''),
             ('smtp_port', '587'),
             ('smtp_username', ''),
             ('smtp_verify_cert', '1'),
-            ('ts_authority', 'dfn'),
+            ('ts_authority', 'digicert'),
             ('ts_balance', '0'),
             ('ts_login', NULL),
             ('ts_password', NULL),
@@ -116,6 +129,7 @@ final class Config extends AbstractRest
             ('privacy_policy_name', 'Privacy policy'),
             ('terms_of_service', NULL),
             ('terms_of_service_name', 'Terms of service'),
+            ('tos_acceptance_required', '0'),
             ('a11y_statement', NULL),
             ('a11y_statement_name', 'Accessibility statement'),
             ('legal_notice', NULL),
@@ -149,9 +163,7 @@ final class Config extends AbstractRest
             ('allow_permission_useronly', '1'),
             ('admins_import_users', '0'),
             ('admins_archive_users', '1'),
-            ('max_revisions', '10'),
-            ('min_delta_revisions', '100'),
-            ('min_days_revisions', '23'),
+            ('admins_impersonate_users', '0'),
             ('extauth_remote_user', ''),
             ('extauth_firstname', ''),
             ('extauth_lastname', ''),
@@ -188,9 +200,11 @@ final class Config extends AbstractRest
             ('s3_exports_endpoint', ''),
             ('s3_exports_verify_cert', '1'),
             ('s3_exports_use_path_style_endpoint', '0'),
+            ('pdf_footer_text', ''),
             ('blox_anon', '0'),
             ('blox_enabled', '1'),
             ('enforce_mfa', '0'),
+            ('enforce_mfa_local_only', '0'),
             ('emit_audit_logs', '0'),
             ('admins_create_users_remote_dir', '0'),
             ('min_password_length', '12'),
@@ -210,10 +224,12 @@ final class Config extends AbstractRest
             ('users_validity_is_externally_managed', '0'),
             ('dspace_host', ''),
             ('dspace_user', ''),
-            ('dspace_password', '')";
+            ('dspace_password', ''),
+            ('inveniordm_host', ''),
+            ('inveniordm_name', 'InvenioRDM')";
 
         $req = $this->Db->prepare($sql);
-        $req->bindValue(':schema', Update::REQUIRED_SCHEMA);
+        $req->bindValue(':schema', SchemaVersionChecker::REQUIRED_SCHEMA);
 
         return $this->Db->execute($req);
     }
@@ -261,6 +277,20 @@ final class Config extends AbstractRest
     #[Override]
     public function patch(Action $action, array $params): array
     {
+        if (array_key_exists('allowed_unauthenticated_languages', $params)) {
+            $languages = $params['allowed_unauthenticated_languages'];
+            if (!is_string($languages)) {
+                throw new UnprocessableContentException('Invalid language selection.');
+            }
+            if ($languages !== '') {
+                foreach (explode(',', $languages) as $language) {
+                    if (Language::tryFrom($language) === null) {
+                        throw new UnprocessableContentException('Invalid language selection.');
+                    }
+                }
+            }
+        }
+
         foreach (self::ENCRYPTED_KEYS as $password) {
             if (isset($params[$password]) && !empty($params[$password])) {
                 $params[$password] = Crypto::encrypt($params[$password], Key::loadFromAsciiSafeString(Env::asString('SECRET_KEY')));
@@ -276,8 +306,8 @@ final class Config extends AbstractRest
         // loop the array and update config
         foreach ($params as $name => $value) {
             if ($this->configArr[$name] !== $value) {
-                // prevent incorrect html in these two things
-                if (in_array($name, array('login_announcement', 'announcement', 'admin_panel_custom_msg'), true)) {
+                // prevent incorrect html in these free text settings
+                if (in_array($name, array('login_announcement', 'announcement', 'admin_panel_custom_msg', 'pdf_footer_text'), true)) {
                     $value = Filter::body($value);
                 }
                 // for permissions, ensure at least one remains active
@@ -302,6 +332,19 @@ final class Config extends AbstractRest
     public function getApiPath(): string
     {
         return 'api/v2/config/';
+    }
+
+    /** @return array<string, string> */
+    public function getAllowedUnauthenticatedLanguages(): array
+    {
+        $languages = Language::getAllHuman();
+        $allowed = $this->configArr['allowed_unauthenticated_languages'] ?? '';
+        if ($allowed === '') {
+            return $languages;
+        }
+        $languages = array_intersect_key($languages, array_flip(explode(',', $allowed)));
+        asort($languages);
+        return $languages;
     }
 
     public function getDsn(): string
@@ -353,7 +396,7 @@ final class Config extends AbstractRest
      * Restore default values
      */
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
         $sql = 'DELETE FROM config';
         $req = $this->Db->prepare($sql);
@@ -367,7 +410,15 @@ final class Config extends AbstractRest
     {
         $sql = 'SELECT * FROM config';
         $req = $this->Db->prepare($sql);
-        $this->Db->execute($req);
+        try {
+            $this->Db->execute($req);
+        } catch (DatabaseErrorException $e) {
+            // 42S02: base table not found, so the structure was never imported
+            if ($e->getSqlstate() === '42S02') {
+                throw new DatabaseNotInstalledException($e);
+            }
+            throw $e;
+        }
         $res = $req->fetchAll(PDO::FETCH_COLUMN | PDO::FETCH_GROUP);
         // we want key => value array
         return array_map(fn($v): mixed => $v[0], $res);

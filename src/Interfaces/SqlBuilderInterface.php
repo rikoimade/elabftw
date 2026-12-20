@@ -17,10 +17,12 @@ use Elabftw\Enums\EntityType;
 interface SqlBuilderInterface
 {
     public function getReadSqlBeforeWhere(
-        bool $getTags = true,
         bool $fullSelect = false,
         ?EntityType $relatedOrigin = null,
+        bool $withCompounds = false,
+        bool $withWriteAccess = false,
+        bool $withUploads = false,
     ): string;
 
-    public function getCanFilter(string $can): string;
+    public function getCanFilter(string $can, bool $withDeleted = true): string;
 }

@@ -13,10 +13,13 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use Elabftw\Enums\EntityType;
-use Elabftw\Exceptions\AppException;
-use Elabftw\Models\Revisions;
+use Elabftw\Enums\AccessType;
+use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Models\BodyRevisions;
 use Exception;
 use Symfony\Component\HttpFoundation\Response;
+
+use function _;
 
 /**
  * Show history of body of experiment or db item
@@ -27,16 +30,12 @@ $Response = new Response();
 
 try {
     $Response->prepare($App->Request);
-    $Entity = EntityType::from($App->Request->query->getString('type'))->toInstance($App->Users);
+    $entityType = EntityType::tryFrom($App->Request->query->getString('type')) ?? throw new ImproperActionException('Invalid type parameter');
+    $Entity = $entityType->toInstance($App->Users);
     $Entity->setId($App->Request->query->getInt('item_id'));
-    $Entity->canOrExplode('read');
+    $Entity->canOrExplode(AccessType::Read);
 
-    $revisionsArr = new Revisions(
-        $Entity,
-        (int) $App->Config->configArr['max_revisions'],
-        (int) $App->Config->configArr['min_delta_revisions'],
-        (int) $App->Config->configArr['min_days_revisions'],
-    )->readAll();
+    $revisionsArr = new BodyRevisions($Entity)->readAll();
 
     $template = 'revisions.html';
     $renderArr = array(
@@ -46,8 +45,6 @@ try {
     );
 
     $Response->setContent($App->render($template, $renderArr));
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

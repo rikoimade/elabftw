@@ -13,34 +13,86 @@ declare(strict_types=1);
 namespace Elabftw\Import;
 
 use DateTimeImmutable;
-use Elabftw\Elabftw\CreateUpload;
+use Elabftw\Elabftw\Compound;
+use Elabftw\Elabftw\CreateUploadFromFs;
+use Elabftw\Elabftw\Metadata;
 use Elabftw\Enums\Action;
 use Elabftw\Enums\BasePermissions;
 use Elabftw\Enums\BodyContentType;
 use Elabftw\Enums\EntityType;
+use Elabftw\Enums\ExtraFieldReference;
 use Elabftw\Enums\FileFromString;
+use Elabftw\Enums\GhsSignalWord;
 use Elabftw\Enums\State;
+use Elabftw\Exceptions\CompoundNotAccessibleException;
 use Elabftw\Exceptions\ImproperActionException;
-use Elabftw\Hash\LocalFileHash;
+use Elabftw\Exceptions\ResourceNotFoundException;
+use Elabftw\Factories\LinksFactory;
+use Elabftw\Hash\FileHash;
+use Elabftw\Make\MakeEln;
 use Elabftw\Models\AbstractEntity;
+use Elabftw\Models\AbstractTemplateEntity;
+use Elabftw\Models\Comments;
+use Elabftw\Models\Compounds;
+use Elabftw\Models\StepGroups;
+use Elabftw\Models\Steps;
+use Elabftw\Models\Reactions;
+use Elabftw\Models\Tags;
+use Elabftw\Models\Changelog;
+use Elabftw\Models\Config;
+use Elabftw\Models\TeamGroups;
+use Elabftw\Models\UploadGroups;
 use Elabftw\Models\Uploads;
+use Elabftw\Models\Users\ExistingUser;
 use Elabftw\Models\Users\Users;
+use Elabftw\Params\ContentParams;
 use Elabftw\Params\EntityParams;
 use Elabftw\Params\TagParam;
+use Elabftw\Services\Filter;
 use JsonException;
 use League\Flysystem\FilesystemOperator;
-use League\Flysystem\UnableToReadFile;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Override;
+use ZipArchive;
 
+use function array_column;
+use function array_map;
+use function array_filter;
 use function array_find;
+use function array_intersect_key;
+use function array_is_list;
+use function array_merge;
+use function array_unique;
+use function array_values;
 use function basename;
 use function is_array;
 use function json_decode;
+use function min;
 use function rawurlencode;
 use function sprintf;
 use function strtr;
+use function _;
+use function array_key_exists;
+use function count;
+use function ctype_digit;
+use function date;
+use function explode;
+use function filter_var;
+use function in_array;
+use function is_string;
+use function is_numeric;
+use function json_encode;
+use function ksort;
+use function parse_str;
+use function parse_url;
+use function str_replace;
+use function str_starts_with;
+use function strlen;
+use function substr;
+use function ucfirst;
+use function usort;
+use function is_int;
 
 /**
  * Import a .eln file.
@@ -49,7 +101,18 @@ class Eln extends AbstractZip
 {
     protected const string TAGS_SEPARATOR = ',';
 
-    // path where the metadata.json file lives (first folder found in archive)
+    // userid 0 never exists
+    protected const int UNKNOWN_USERID = 0;
+
+    // used when the .eln holds no usable permissions and none were passed to the constructor
+    private const BasePermissions DEFAULT_TEAM_BASE = BasePermissions::Team;
+
+    private const BasePermissions DEFAULT_USER_BASE = BasePermissions::User;
+
+    // from this internal ELN version, reference extra fields point to nodes of the crate instead of database ids
+    private const int METADATA_REFERENCES_ELN_VERSION = 109;
+
+    // archive directory containing ro-crate-metadata.json
     private string $root;
 
     // complete graph: all nodes from metadata json
@@ -57,7 +120,19 @@ class Eln extends AbstractZip
 
     private array $linksToCreate = array();
 
+    /** @var array<string, array{entity_type: EntityType, id: int, users: Users, field: string, type: ExtraFieldReference, targets: array<int, string>, is_multiple: bool}> keyed by entity and field, to gather the values of a multi-value field */
+    private array $metadataReferencesToResolve = array();
+
     private array $insertedEntities = array();
+
+    /**
+     * Datasets that are the target of an experiments/items extra field, with the type the field expects.
+     * A forced entity type must not apply to them, or the reference would point to the wrong kind of entry.
+     * @var array<string, EntityType|null>
+     */
+    private array $metadataTargetTypes = array();
+
+    private array $insertedCompounds = array();
 
     private array $crateNodeHasPart = array();
 
@@ -67,27 +142,42 @@ class Eln extends AbstractZip
 
     private int $internalElnVersion = -1;
 
+    // RO-Crate IDs are mapped to freshly created groups for the current entity only.
+    private array $groupIds = array();
+
+    private array $groupMembers = array();
+
+    private array $importedUploads = array();
+
+    /** @var list<array{changelog: Changelog, changes: array}> */
+    private array $changelogsToRestore = array();
+
     public function __construct(
         protected Users $requester,
+        protected Users $targetUser,
         protected UploadedFile $UploadedFile,
         protected FilesystemOperator $fs,
         protected LoggerInterface $logger,
+        protected Compounds $Compounds,
         protected ?EntityType $entityType = null,
         protected ?int $category = null,
-        protected BasePermissions $canreadBase = BasePermissions::Team,
-        protected BasePermissions $canwriteBase = BasePermissions::User,
-        // TODO nullable and have it in .eln export so it is not lost on import
+        // passing a base replaces the permissions found in the .eln
+        protected ?BasePermissions $canreadBase = null,
+        protected ?BasePermissions $canwriteBase = null,
         protected string $canread = AbstractEntity::EMPTY_CAN_JSON,
         protected string $canwrite = AbstractEntity::EMPTY_CAN_JSON,
+        // only used when the permissions are replaced, and only by the entries that can be booked
+        protected ?BasePermissions $canbookBase = null,
+        protected string $canbook = AbstractEntity::EMPTY_CAN_JSON,
         private bool $verifyChecksum = true,
-        private bool $checksumErrorSkip = true,
+        private bool $checksumErrorSkip = false,
     ) {
         parent::__construct(
             $requester,
             $UploadedFile,
             $fs,
+            $logger,
         );
-        $this->count = $this->preProcess();
         // we might have been forced to cast to int a null value, so bring it back to null
         if ($this->category === 0) {
             $this->category = null;
@@ -101,56 +191,101 @@ class Eln extends AbstractZip
     }
 
     #[Override]
+    public function getTargetUserid(): int
+    {
+        return $this->targetUser->getUserid();
+    }
+
+    #[Override]
     public function import(): int
     {
-        // loop over each hasPart of the root node
-        // this is the main import loop
-        $current = 1;
-        foreach ($this->crateNodeHasPart as $part) {
-            $this->logger->debug(sprintf('Processing Dataset %d/%d', $current, $this->count));
-            $this->importRootDataset($this->getNodeFromId($part['@id']));
-            $current++;
+        try {
+            $this->prepare();
+            return $this->importDatasets();
+        } finally {
+            $this->cleanup();
         }
+    }
 
-        // NOW CREATE THE LINKS
-        // TODO avoid having 2 foreach loops...
-        $result = array();
-        foreach ($this->linksToCreate as $link) {
-            foreach ($this->insertedEntities as $entity) {
-                if ($link['link_@id'] === $entity['item_@id']) {
-                    // grab the link node so we can get its url
-                    $linkNode = $this->getNodeFromId($link['link_@id']);
-                    $result[] = array(
-                        'origin_entity_type' => $link['origin_entity_type'],
-                        'origin_id' => $link['origin_id'],
-                        'link_id' => $entity['id'],
-                        'link_previous_url' => $linkNode['url'],
-                        'link_entity_type' => $entity['entity_type'],
-                        'link_original_id' => $link['link_@id'],
-                    );
-                    break;
+    protected function getEntityType(array $dataset): EntityType
+    {
+        // if it is present in the object, it means we force the entityType
+        if ($this->entityType !== null) {
+            $referencedType = $this->metadataTargetTypes[$dataset['@id'] ?? ''] ?? null;
+            if ($referencedType !== null && $referencedType !== $this->entityType) {
+                $this->logger->notice(sprintf(
+                    'Keeping %s as %s: it is referenced by an extra field of that type.',
+                    $dataset['@id'],
+                    $referencedType->value,
+                ));
+                return $referencedType;
+            }
+            return $this->entityType;
+        }
+        // otherwise try looking into "genre" attribute
+        if (!empty($dataset['genre'])) {
+            return match ($dataset['genre']) {
+                'experiment', 'experiments' => EntityType::Experiments,
+                'experiment template', 'protocol', 'protocols', 'template' => EntityType::Templates,
+                'resource template' => EntityType::ItemsTypes,
+                // everything else is a Resource
+                default => EntityType::Items,
+            };
+        }
+        // not sure if best to throw an Exception here or have a default
+        $this->logger->notice('Could not find entity type (genre), falling back to Resource');
+        return EntityType::Items;
+
+    }
+
+    #[Override]
+    protected function readArchiveMetadata(ZipArchive $archive): void
+    {
+        $metadataFile = 'ro-crate-metadata.json';
+        $metadataIndex = null;
+        for ($index = 0; $index < $archive->numFiles; $index++) {
+            $name = $archive->getNameIndex($index, ZipArchive::FL_UNCHANGED);
+            if ($name === false) {
+                continue;
+            }
+            $path = str_replace('//', '/', $name);
+            $parts = explode('/', $path);
+            if (count($parts) === 2 && $parts[1] === $metadataFile) {
+                if ($metadataIndex !== null) {
+                    throw new ImproperActionException('The ELN archive contains more than one metadata file.');
                 }
+                $metadataIndex = $index;
+                $this->root = $parts[0];
             }
         }
-
-        foreach ($result as $linkToCreate) {
-            $entity = $linkToCreate['origin_entity_type']->toInstance($this->Entity->Users, $linkToCreate['origin_id'], true, true);
-            if ($linkToCreate['link_entity_type'] === EntityType::Experiments) {
-                $entity->ExperimentsLinks->setId($linkToCreate['link_id']);
-                $entity->ExperimentsLinks->postAction(Action::Create, array());
-            } else {
-                $entity->ItemsLinks->setId($linkToCreate['link_id']);
-                $entity->ItemsLinks->postAction(Action::Create, array());
-            }
-            // now update the body with links to old id that should now point to the new id
-            $linkPreviousId = $this->grabIdFromUrl($linkToCreate['link_previous_url'] ?? '');
-            if ($linkPreviousId) {
-                $body = preg_replace(sprintf('/(?:experiments|database)\.php\?mode=view&amp;id=(%d)/', $linkPreviousId), $linkToCreate['link_entity_type']->toPage() . '?mode=view&amp;id=' . $linkToCreate['link_id'], $entity->entityData['body'] ?? '');
-                /** @psalm-suppress PossiblyInvalidCast */
-                $entity->update(new EntityParams('body', (string) $body));
+        if ($metadataIndex === null) {
+            throw new ImproperActionException(sprintf(_('Error: could not read archive file properly! (missing %s)'), $metadataFile));
+        }
+        $input = $archive->getStreamIndex($metadataIndex, ZipArchive::FL_UNCHANGED);
+        if ($input === false) {
+            throw new ImproperActionException('Could not read the ELN metadata.');
+        }
+        $limited = new LimitedReadStream(
+            $input,
+            $this->enforceLimits ? min($this->limits->maxMetadataBytes, $this->limits->maxMemberBytes, $this->limits->maxTotalBytes) : null,
+        );
+        try {
+            $json = json_decode($limited->getContents(), true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            throw new ImproperActionException($e->getMessage());
+        } finally {
+            $limited->close();
+        }
+        if (!is_array($json) || !isset($json['@graph']) || !is_array($json['@graph']) || !array_is_list($json['@graph'])) {
+            throw new ImproperActionException('The ELN metadata must contain an @graph array.');
+        }
+        foreach ($json['@graph'] as $node) {
+            if (!is_array($node) || !isset($node['@id']) || !is_string($node['@id'])) {
+                throw new ImproperActionException('The ELN metadata contains an invalid graph node.');
             }
         }
-        return $this->getInserted();
+        $this->graph = $json['@graph'];
+        $this->count = $this->preProcess();
     }
 
     protected function getNodeFromId(string $id): array
@@ -171,54 +306,439 @@ class Eln extends AbstractZip
 
     protected function getAuthor(array $dataset): Users
     {
+        return $this->targetUser;
+    }
+
+    protected function getChangelogAuthor(array $action): Users
+    {
         return $this->requester;
     }
 
-    protected function getEntityType(array $dataset): EntityType
+    /**
+     * Use the existing user with the email of the Person node. Users are not created here (TrustedEln does it).
+     * An unknown user gets an id that cannot exist: the field shows "Nothing to show with this id"
+     * instead of pointing to an unrelated user of this instance.
+     */
+    protected function getMetadataUserReference(string $personId): ?int
     {
-        // if it is present in the object, it means we force the entityType
-        if ($this->entityType !== null) {
-            return $this->entityType;
+        $email = $personId === '' ? '' : ($this->getNodeFromId($personId)['email'] ?? '');
+        try {
+            return ExistingUser::fromEmail((string) $email)->getUserid();
+        } catch (ResourceNotFoundException) {
+            $this->logger->warning(sprintf('User %s not found on this instance.', $personId === '' ? '(not exported)' : $personId));
+            return self::UNKNOWN_USERID;
         }
-        // otherwise try looking into "genre" attribute
-        if (!empty($dataset['genre'])) {
-            return match ($dataset['genre']) {
-                'experiment', 'experiments' => EntityType::Experiments,
-                'experiment template', 'protocol', 'protocols', 'template' => EntityType::Templates,
-                'resource template' => EntityType::ItemsTypes,
-                // everything else is a Resource
-                default => EntityType::Items,
-            };
-        }
-        // not sure if best to throw an Exception here or have a default
-        $this->logger->notice('Could not find entity type (genre), falling back to Resource');
-        return EntityType::Items;
-
     }
 
-    private function grabIdFromUrl(string $url): ?int
+    /**
+     * Only a team the importer can pick in the permissions of an entry: teams are not created here (TrustedEln does it)
+     */
+    protected function getTeamId(string $name): ?int
     {
-        if (!filter_var($url, FILTER_VALIDATE_URL)) {
+        return $this->findIdByName($this->Teams->readAllVisible(), $name);
+    }
+
+    /**
+     * Only a group the importer can pick in the permissions of an entry: groups are not created here (TrustedEln does it)
+     */
+    protected function getTeamgroupId(int $teamId, string $name): ?int
+    {
+        return $this->findTeamgroupId(new TeamGroups($this->requester)->readAllEverything(), $teamId, $name);
+    }
+
+    /**
+     * The imported entry is a copy owned by the importer: its permissions are never immutable (TrustedEln keeps them).
+     * A template keeps the lockdown of the permissions of its derived entries: its new owner can change it.
+     */
+    protected function isPermissionImmutable(array $permission): bool
+    {
+        return $this->Entity instanceof AbstractTemplateEntity && ($permission['is_immutable'] ?? false) === true;
+    }
+
+    protected function findIdByName(array $rows, string $name): ?int
+    {
+        $row = array_find($rows, fn(array $row): bool => $row['name'] === $name);
+        return $row === null ? null : (int) $row['id'];
+    }
+
+    /**
+     * The groups are given by the caller: the importer can only pick the ones they see, the CLI finds any (TrustedEln)
+     */
+    protected function findTeamgroupId(array $teamgroups, int $teamId, string $name): ?int
+    {
+        $teamgroup = array_find($teamgroups, fn(array $teamgroup): bool => (int) $teamgroup['team'] === $teamId && $teamgroup['name'] === $name);
+        return $teamgroup === null ? null : (int) $teamgroup['id'];
+    }
+
+    private function importDatasets(): int
+    {
+        // loop over each hasPart of the root node
+        // this is the main import loop
+        $current = 1;
+        foreach ($this->crateNodeHasPart as $part) {
+            $this->logger->debug(sprintf('Processing Dataset %d/%d', $current, $this->count));
+            $this->importRootDataset($this->getNodeFromId($part['@id']));
+            $current++;
+        }
+
+        // All imported entities now have their target IDs
+        $this->resolveMetadataReferences();
+
+        $linkReplacements = $this->getChangelogLinkReplacements();
+
+        // Rewrite each body once, before restoring its original history.
+        foreach ($this->insertedEntities as $inserted) {
+            $entity = $inserted['entity_type']->toInstance(
+                $this->Entity->Users,
+                $inserted['id'],
+                true,
+                true,
+            );
+
+            $oldBody = $entity->entityData['body'] ?? '';
+            $body = strtr($oldBody, $linkReplacements);
+
+            if ($body !== $oldBody) {
+                $entity->update(new EntityParams('body', $body));
+            }
+        }
+        // Restore state (archived, deleted, locked) before the changelog, so the changes it creates are replaced
+        $this->restoreEntityStates();
+        // Restore the original changelog before creating links
+        foreach ($this->changelogsToRestore as $pending) {
+            $changes = $pending['changes'];
+
+            foreach ($changes as $index => $change) {
+                if (in_array($change['target'], array('links', 'created', 'body', 'bodyappend'), true)) {
+                    $changes[$index]['content'] = strtr($change['content'], $linkReplacements);
+                }
+            }
+            $pending['changelog']->replaceAll($changes);
+        }
+        // NOW CREATE THE LINKS
+        // TODO avoid having 2 foreach loops...
+        $result = array();
+        foreach ($this->linksToCreate as $link) {
+            foreach ($this->insertedEntities as $entity) {
+                if ($link['link_@id'] === $entity['item_@id']) {
+                    $result[] = array(
+                        'origin_entity_type' => $link['origin_entity_type'],
+                        'origin_id' => $link['origin_id'],
+                        'link_id' => $entity['id'],
+                        'link_entity_type' => $entity['entity_type'],
+                    );
+                    break;
+                }
+            }
+        }
+
+        foreach ($result as $linkToCreate) {
+            $entity = $linkToCreate['origin_entity_type']->toInstance($this->Entity->Users, $linkToCreate['origin_id'], true, true);
+            if ($linkToCreate['link_entity_type'] === EntityType::Experiments) {
+                $entity->ExperimentsLinks->setId($linkToCreate['link_id']);
+                $entity->ExperimentsLinks->createForImport();
+            } else {
+                $entity->ItemsLinks->setId($linkToCreate['link_id']);
+                $entity->ItemsLinks->createForImport();
+            }
+        }
+
+        return $this->getInserted();
+    }
+
+    /**
+     * Extra fields of type experiments/items/users/compounds hold database ids, which are meaningless here.
+     * The exported PropertyValue references the target node instead: keep it to resolve once everything is imported.
+     */
+    private function queueMetadataReference(array $node): void
+    {
+        $type = $this->getMetadataReferenceType($node);
+        $value = $node['value'] ?? null;
+        if ($type === null || empty($value)) {
+            return;
+        }
+        $field = (string) $node['propertyID'];
+        $isMultiple = is_array($value) && array_is_list($value);
+        $offset = 0;
+        // a multi-value field is exported as one PropertyValue per value: "<field>.<index>" as propertyID, and the field as name
+        $name = $node['name'] ?? null;
+        if (is_string($name) && str_starts_with($field, $name . '.') && ctype_digit(substr($field, strlen($name) + 1))) {
+            $offset = (int) substr($field, strlen($name) + 1);
+            $field = $name;
+            $value = array($value);
+            $isMultiple = true;
+        }
+        // keep the original position of each value: value_labels are matched to values by index
+        $targetAtIds = array();
+        foreach (is_array($value) && array_is_list($value) ? $value : array($value) as $index => $reference) {
+            $atId = is_array($reference) ? ($reference['@id'] ?? null) : null;
+            if (is_string($atId)) {
+                $targetAtIds[$offset + $index] = $atId;
+            } elseif ($type === ExtraFieldReference::Users) {
+                // the user was not exported as a Person node: keep the value, as an unknown user
+                $targetAtIds[$offset + $index] = '';
+            }
+        }
+        // the values of a multi-value field come from several PropertyValue nodes: gather them
+        $key = sprintf('%s:%d:%s', $this->Entity->entityType->value, (int) $this->Entity->id, $field);
+        if (isset($this->metadataReferencesToResolve[$key])) {
+            $this->metadataReferencesToResolve[$key]['targets'] += $targetAtIds;
+            return;
+        }
+        $this->metadataReferencesToResolve[$key] = array(
+            'entity_type' => $this->Entity->entityType,
+            'id' => (int) $this->Entity->id,
+            'users' => $this->Entity->Users,
+            'field' => $field,
+            'type' => $type,
+            'targets' => $targetAtIds,
+            'is_multiple' => $isMultiple,
+        );
+    }
+
+    /**
+     * The type of the extra field: in additionalType, or in valueReference for archives made before it moved there
+     */
+    private function getMetadataReferenceType(array $node): ?ExtraFieldReference
+    {
+        return ExtraFieldReference::tryFrom((string) ($node['additionalType'] ?? $node['valueReference'] ?? ''));
+    }
+
+    private function resolveMetadataReferences(): void
+    {
+        $insertedIds = array_column($this->insertedEntities, 'id', 'item_@id');
+        $insertedTypes = array_column($this->insertedEntities, 'entity_type', 'item_@id');
+        foreach ($this->metadataReferencesToResolve as $ref) {
+            // the nodes of a multi-value field can come in any order
+            ksort($ref['targets']);
+            $targetIds = array();
+            foreach ($ref['targets'] as $index => $targetAtId) {
+                $targetId = match ($ref['type']) {
+                    ExtraFieldReference::Users => $this->getMetadataUserReference($targetAtId),
+                    ExtraFieldReference::Compounds => $this->getOrCreateCompound($targetAtId),
+                    // the id is only meaningful if the target was imported as the type the field expects
+                    ExtraFieldReference::Experiments => ($insertedTypes[$targetAtId] ?? null) === EntityType::Experiments ? $insertedIds[$targetAtId] : null,
+                    ExtraFieldReference::Items => ($insertedTypes[$targetAtId] ?? null) === EntityType::Items ? $insertedIds[$targetAtId] : null,
+                };
+                if ($targetId === null) {
+                    $this->logger->warning(sprintf('Could not resolve metadata reference %s in field %s.', $targetAtId, $ref['field']));
+                    continue;
+                }
+                $targetIds[$index] = $targetId;
+            }
+            $entity = $ref['entity_type']->toInstance($ref['users'], $ref['id'], true, true);
+            // the PropertyValue can name a field that is absent from the imported metadata (edited crate, other software)
+            if (!array_key_exists($ref['field'], new Metadata($entity->entityData['metadata'] ?? null)->getExtraFields())) {
+                $this->logger->warning(sprintf('Ignoring metadata reference for unknown field %s.', $ref['field']));
+                continue;
+            }
+            if ($targetIds === array()) {
+                // nothing could be resolved: do not keep ids pointing to unrelated entries of this instance
+                $fieldValue = array('value' => $ref['is_multiple'] ? array() : '', 'value_labels' => null);
+            } else {
+                $values = array_values($targetIds);
+                // update values and labels together, so a label never ends up on another value
+                $fieldValue = array(
+                    'value' => $ref['is_multiple'] ? $values : $values[0],
+                    'value_labels' => $this->getResolvedValueLabels($entity, $ref['field'], $targetIds),
+                );
+            }
+            // a value the field refuses (e.g. a link to the entry itself) must not abort an import where all entries already exist
+            try {
+                $entity->patch(Action::UpdateMetadataField, array($ref['field'] => $fieldValue));
+            } catch (ImproperActionException $e) {
+                $this->logger->warning(sprintf('Could not update metadata field %s: %s', $ref['field'], $e->getMessage()));
+                // the field still holds the source ids, which point to unrelated entries of this instance
+                $entity->patch(Action::UpdateMetadataField, array(
+                    $ref['field'] => array('value' => $ref['is_multiple'] ? array() : '', 'value_labels' => null),
+                ));
+            }
+        }
+    }
+
+    // older archives hold database ids in reference extra fields: they are kept as they are
+    private function hasMetadataReferences(): bool
+    {
+        return $this->internalElnVersion >= self::METADATA_REFERENCES_ELN_VERSION;
+    }
+
+    /**
+     * Keep only the labels of the values that could be resolved, in the same order
+     */
+    private function getResolvedValueLabels(AbstractEntity $entity, string $field, array $resolvedTargets): ?array
+    {
+        $extraField = new Metadata($entity->entityData['metadata'] ?? null)->getExtraFields()[$field] ?? array();
+        $labels = $extraField['value_labels'] ?? null;
+        if (!is_array($labels) || !array_is_list($labels)) {
             return null;
         }
-        $parsedUrl = parse_url($url);
-        if (!isset($parsedUrl['query'])) {
+        $labels = array_values(array_intersect_key($labels, $resolvedTargets));
+        if ($labels === array() || array_filter($labels, is_string(...)) !== $labels) {
             return null;
         }
-        $queryParams = array();
-        parse_str($parsedUrl['query'], $queryParams);
-        if ($queryParams['id']) {
-            return (int) $queryParams['id'];
+        return $labels;
+    }
+
+    /**
+     * Find the datasets referenced by experiments/items extra fields, and the type each field expects
+     */
+    private function collectMetadataTargetTypes(): void
+    {
+        foreach ($this->graph as $node) {
+            if (($node['@type'] ?? null) !== 'PropertyValue') {
+                continue;
+            }
+            $entityType = match ($this->getMetadataReferenceType($node)) {
+                ExtraFieldReference::Experiments => EntityType::Experiments,
+                ExtraFieldReference::Items => EntityType::Items,
+                default => null,
+            };
+            $value = $node['value'] ?? null;
+            if ($entityType === null || !is_array($value)) {
+                continue;
+            }
+            foreach (array_is_list($value) ? $value : array($value) as $reference) {
+                $atId = is_array($reference) ? ($reference['@id'] ?? null) : null;
+                if (!is_string($atId)) {
+                    continue;
+                }
+                // referenced with two different types: no type can satisfy both, so let the forced one apply
+                $known = array_key_exists($atId, $this->metadataTargetTypes);
+                $this->metadataTargetTypes[$atId] = $known && $this->metadataTargetTypes[$atId] !== $entityType ? null : $entityType;
+            }
         }
-        return null;
+    }
+
+    // Use the MolecularEntity node of the crate: the compound id is only valid on the source instance
+    private function getOrCreateCompound(string $id): ?int
+    {
+        if (isset($this->insertedCompounds[$id])) {
+            return $this->insertedCompounds[$id];
+        }
+
+        $node = $this->getNodeFromId($id);
+        if (($node['@type'] ?? null) !== 'MolecularEntity') {
+            return null;
+        }
+        try {
+            // the values come from the archive, not from PubChem, even with a PubChem CID: they get the restricted defaults
+            $compoundId = $this->Compounds->createFromCompound($this->compoundFromJsonLd($node), fromPubChem: false);
+        } catch (CompoundNotAccessibleException $e) {
+            // the compound exists already and the importer cannot read it: import the entry without the link
+            $this->logger->warning($e->getMessage());
+            return null;
+        }
+        $this->insertedCompounds[$id] = $compoundId;
+        return $compoundId;
+    }
+
+    private function compoundFromJsonLd(array $node): Compound
+    {
+        $casNumber = null;
+        $pubchemCid = null;
+
+        $identifiers = is_array($node['identifier'] ?? null) ? $node['identifier'] : array();
+        foreach ($identifiers as $identifier) {
+            if (!is_array($identifier)) {
+                continue;
+            }
+            if (($identifier['propertyID'] ?? null) === 'CAS Registry Number') {
+                $casNumber = $identifier['value'] ?? null;
+            }
+            if (($identifier['propertyID'] ?? null) === 'PubChem CID') {
+                $value = $identifier['value'] ?? null;
+                if (is_numeric($value) && (int) $value > 0) {
+                    $pubchemCid = (int) $value;
+                }
+            }
+        }
+        [$ghsSignalWord, $ghsStatements] = $this->ghsFromPropertyValues($node);
+        $str = static fn(mixed $value): ?string => is_string($value) && $value !== '' ? $value : null;
+        return new Compound(
+            cas: $str($casNumber),
+            cid: $pubchemCid,
+            inChI: $str($node['inChI'] ?? null),
+            inChIKey: $str($node['inChIKey'] ?? null),
+            name: $str($node['name'] ?? null),
+            iupacName: $str($node['iupacName'] ?? null),
+            smiles: $str($node['smiles'] ?? null),
+            molecularFormula: $str($node['molecularFormula'] ?? null),
+            molecularWeight: is_numeric($node['molecularWeight'] ?? null) ? (float) $node['molecularWeight'] : null,
+            ghsSignalWord: $ghsSignalWord,
+            ghsStatements: $ghsStatements,
+        );
+    }
+
+    /**
+     * Only the codes are read: the texts come from the reference list of this instance
+     *
+     * @return array{0: ?GhsSignalWord, 1: string[]}
+     */
+    private function ghsFromPropertyValues(array $node): array
+    {
+        $signalWord = null;
+        $codes = array();
+        $properties = is_array($node['additionalProperty'] ?? null) ? $node['additionalProperty'] : array();
+        foreach ($properties as $property) {
+            if (!is_array($property) || !is_string($property['value'] ?? null)) {
+                continue;
+            }
+            match ($property['propertyID'] ?? null) {
+                Compound::ELN_GHS_SIGNAL_WORD => $signalWord = GhsSignalWord::tryFrom($property['value']),
+                Compound::ELN_GHS_HAZARD_STATEMENT, Compound::ELN_GHS_PRECAUTIONARY_STATEMENT => $codes = array_merge($codes, Compound::extractGhsCodes($property['value'])),
+                default => null,
+            };
+        }
+        return array($signalWord, $codes);
+    }
+
+    private function getChangelogLinkReplacements(): array
+    {
+        $replacements = array();
+        foreach ($this->insertedEntities as $entity) {
+            $dataset = $this->getNodeFromId($entity['item_@id']);
+            $url = $dataset['url'] ?? null;
+            if (!is_string($url)) {
+                continue;
+            }
+            $source = parse_url($url);
+            if (!isset($source['path'], $source['query'])) {
+                continue;
+            }
+
+            $query = array();
+            parse_str($source['query'], $query);
+            $sourceId = filter_var($query['id'] ?? null, FILTER_VALIDATE_INT);
+            if ($sourceId === false) {
+                continue;
+            }
+            $sourcePage = basename($source['path']);
+            $sourceType = match ($sourcePage) {
+                'experiments.php' => EntityType::Experiments,
+                'database.php' => EntityType::Items,
+                'templates.php' => EntityType::Templates,
+                'resources-templates.php' => EntityType::ItemsTypes,
+                default => null,
+            };
+            if ($sourceType === null) {
+                continue;
+            }
+            $targetPage = $entity['entity_type']->toPage();
+            $targetType = $entity['entity_type']->value;
+            $targetId = $entity['id'];
+
+            // Entity links
+            $replacements[sprintf('%s?mode=view&amp;id=%d', $sourcePage, $sourceId)] = sprintf('%s?mode=view&amp;id=%d', $targetPage, $targetId);
+            // Entity revisions
+            $replacements[sprintf('revisions.php?type=%s&amp;item_id=%d', $sourceType->value, $sourceId)] = sprintf('revisions.php?type=%s&amp;item_id=%d', $targetType, $targetId);
+            // URL in the body.
+            $replacements[sprintf('%s?id=%d&amp;mode=view', $sourcePage, $sourceId)] = sprintf('%s?mode=view&amp;id=%d', $targetPage, $targetId);
+        }
+        return $replacements;
     }
 
     private function preProcess(): int
     {
-        $this->logger->debug(sprintf('temporary directory in cache: %s', $this->tmpDir));
-        $this->root = $this->getRootDirectory();
-        $this->graph = $this->getGraph();
-
         foreach ($this->graph as $node) {
             // find the node describing the crate
             if ($node['@id'] === './') {
@@ -242,35 +762,10 @@ class Eln extends AbstractZip
                 }
             }
         }
+        if ($this->hasMetadataReferences()) {
+            $this->collectMetadataTargetTypes();
+        }
         return count($this->crateNodeHasPart);
-    }
-
-    // figure out the path to the root of the eln (where the metadata file lives)
-    // folder name is variable, so list folders and pick the first one found (there should be only one)
-    private function getRootDirectory(): string
-    {
-        $listing = $this->tmpFs->listContents($this->tmpDir);
-        foreach ($listing as $item) {
-            if ($item instanceof \League\Flysystem\DirectoryAttributes) {
-                $this->logger->debug(sprintf('Found root directory in archive: %s', basename($item->path())));
-                return $item->path();
-            }
-        }
-        throw new ImproperActionException('Could not find a directory in the ELN archive!');
-    }
-
-    private function getGraph(): array
-    {
-        $metadataFile = 'ro-crate-metadata.json';
-        try {
-            $content = $this->tmpFs->read($this->root . '/' . $metadataFile);
-            $json = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
-        } catch (UnableToReadFile) {
-            throw new ImproperActionException(sprintf(_('Error: could not read archive file properly! (missing %s)'), $metadataFile));
-        } catch (JsonException $e) {
-            throw new ImproperActionException($e->getMessage());
-        }
-        return $json['@graph'];
     }
 
     /**
@@ -288,18 +783,23 @@ class Eln extends AbstractZip
         $entityType = $this->getEntityType($dataset);
 
         $this->Entity = $entityType->toInstance($Author, bypassReadPermission: true, bypassWritePermission: true);
+        $permissions = $this->getPermissions($dataset);
 
         // CATEGORY
-        $categoryId = $this->category;
-        if (isset($dataset['about']) && $this->category === null) {
-            $categoryNode = $this->getNodeFromId($dataset['about']['@id']);
-            $categoryId = $this->getCategoryId($entityType, $categoryNode['name'], $categoryNode['color']);
-        }
+        // a forced category belongs to the forced entity type: do not apply it to a dataset that kept its own type
+        $forcedCategory = $this->entityType === null || $entityType === $this->entityType ? $this->category : null;
+        $categoryId = $forcedCategory ?? $this->getCategoryIdFromAbout($entityType, $dataset['about'] ?? null);
 
         // CREATE ENTITY
-        $entityId = $this->Entity->create();
+        // immutability can only be set on creation: update() refuses it on experiments and resources
+        $entityId = $this->Entity->create(
+            canreadIsImmutable: $permissions['canread']['is_immutable'],
+            canwriteIsImmutable: $permissions['canwrite']['is_immutable'],
+        );
         $this->Entity->setId($entityId);
         $this->logger->debug(sprintf('Created %s with id: %d', $this->Entity->entityType->value, $entityId));
+        // Groups must exist before steps or files are imported, regardless of JSON property order.
+        $this->importGroups($dataset);
 
         // DATE
         $date = date('Y-m-d');
@@ -309,15 +809,19 @@ class Eln extends AbstractZip
         $this->Entity->update(new EntityParams('date', $date));
 
         // keep a reference between the `@id` and the fresh id to resolve links later
-        $this->insertedEntities[] = array('item_@id' => $dataset['@id'], 'id' => $this->Entity->id, 'entity_type' => $this->Entity->entityType);
+        $this->insertedEntities[] = array('item_@id' => $dataset['@id'], 'id' => $this->Entity->id, 'entity_type' => $this->Entity->entityType, 'users' => $this->Entity->Users);
         // fix issue with immutable permissions
         $this->Entity->entityData['canread_is_immutable'] = 0;
         $this->Entity->entityData['canwrite_is_immutable'] = 0;
-        // canread and canwrite patch must happen before bodyappend that contains a readOne()
-        $this->Entity->update(new EntityParams('canread_base', $this->canreadBase->value));
-        $this->Entity->update(new EntityParams('canwrite_base', $this->canwriteBase->value));
-        $this->Entity->update(new EntityParams('canread', $this->canread));
-        $this->Entity->update(new EntityParams('canwrite', $this->canwrite));
+        // permissions patch must happen before bodyappend that contains a readOne()
+        foreach ($permissions as $column => $permission) {
+            // e.g. the target permissions of a template imported as an experiment
+            if (!array_key_exists($column, $this->Entity->entityData)) {
+                continue;
+            }
+            $this->Entity->update(new EntityParams($column . '_base', $permission['base']));
+            $this->Entity->update(new EntityParams($column, $permission['can']));
+        }
         // content_type
         $contentType = ($dataset['encodingFormat'] ?? 'text/html') === 'text/markdown' ? BodyContentType::Markdown : BodyContentType::Html;
         $this->Entity->update(new EntityParams('content_type', $contentType->value));
@@ -334,7 +838,9 @@ class Eln extends AbstractZip
             switch ($attributeName) {
                 // CATEGORY
                 case 'about':
-                    $this->Entity->update(new EntityParams('category', (string) $categoryId));
+                    if ($categoryId !== null) {
+                        $this->Entity->update(new EntityParams('category', $categoryId));
+                    }
                     break;
                     // COMMENTS
                 case 'comment':
@@ -353,7 +859,7 @@ class Eln extends AbstractZip
                             $comment['dateCreated'],
                             $this->transformIfNecessary($comment['text'] ?? '', true),
                         );
-                        $this->Entity->Comments->postAction(Action::Create, array('comment' => $content));
+                        new Comments($this->Entity)->postAction(Action::Create, array('comment' => $content));
                     }
                     break;
 
@@ -388,6 +894,10 @@ class Eln extends AbstractZip
                         // (in 103 we have an array of id)
                         // INTERNAL_ELN_VERSION < 103
                         if ($this->internalElnVersion < 103) {
+                            // crates from other tools have no version but are flattened: resolve a bare {"@id": ...} to its PropertyValue node
+                            if (!array_key_exists('propertyID', $propval) && array_key_exists('@id', $propval)) {
+                                $propval = $this->getNodeFromId($propval['@id']);
+                            }
                             if (array_key_exists('propertyID', $propval) && $propval['propertyID'] === 'elabftw_metadata') {
                                 // we look for the special elabftw_metadata property and that's what we import
                                 $this->Entity->update(new EntityParams('metadata', $propval['value']));
@@ -398,7 +908,10 @@ class Eln extends AbstractZip
                             $node = $this->getNodeFromId($propval['@id']);
                             if ($node['propertyID'] === 'elabftw_metadata') {
                                 $this->Entity->update(new EntityParams('metadata', $node['value']));
-                                break;
+                                continue;
+                            }
+                            if ($this->hasMetadataReferences()) {
+                                $this->queueMetadataReference($node);
                             }
                         }
                     }
@@ -416,13 +929,13 @@ class Eln extends AbstractZip
                 case 'step':
                     if ($this->internalElnVersion < 104) {
                         foreach ($value as $step) {
-                            $this->Entity->Steps->importFromHowToStepOld($step);
+                            new Steps($this->Entity)->importFromHowToStepOld($step);
                         }
                     } else {
                         foreach ($value as $id) {
                             $step = $this->getNodeFromId($id['@id']);
                             $body = $this->getNodeFromId($step['itemListElement']['@id'])['text'];
-                            $this->Entity->Steps->importFromHowToStep($step, $body);
+                            new Steps($this->Entity)->importFromHowToStep($step, $body, $this->getImportedGroupId($step, 'steps'));
                         }
                     }
                     break;
@@ -432,18 +945,53 @@ class Eln extends AbstractZip
                     if (is_string($tags)) {
                         $tags = explode(self::TAGS_SEPARATOR, $tags);
                     }
+                    $Tags = new Tags($this->Entity);
                     foreach ($tags as $tag) {
                         if (!empty($tag)) {
-                            $this->Entity->Tags->create(new TagParam($this->transformIfNecessary($tag)), true);
+                            $Tags->create(new TagParam($this->transformIfNecessary($tag)), true);
                         }
                     }
                     break;
-
+                case 'https://www.elabftw.net/ns#reactions':
+                    $reactions = $value['@value'] ?? array();
+                    if (!is_array($reactions)) {
+                        $this->logger->warning('Invalid reaction shape: not an array!');
+                        break;
+                    }
+                    foreach ($reactions as $reaction) {
+                        if (!is_array($reaction)) {
+                            $this->logger->warning('Invalid reaction shape: not an array!');
+                            continue;
+                        }
+                        new Reactions($this->Entity)->import($reaction);
+                    }
+                    break;
+                case 'compounds_links':
+                    foreach ($value as $compoundLink) {
+                        $id = $compoundLink['@id'] ?? null;
+                        if (!is_string($id)) {
+                            continue;
+                        }
+                        $compoundId = $this->getOrCreateCompound($id);
+                        if ($compoundId === null) {
+                            $this->logger->warning(sprintf('Could not resolve compound %s during ELN import.', $id));
+                            continue;
+                        }
+                        $CompoundsLinks = LinksFactory::getCompoundsLinks($this->Entity, $compoundId);
+                        $CompoundsLinks->postAction(Action::Create, array());
+                    }
+                    break;
                 default:
             }
         }
 
-        // do the CUSTOM ID after everything (especially after the category) so we can catch any error when setting it and we also have a chance to set the category before the custom_id is set
+        // Make sure an explicitly requested import category is applied before
+        // custom_id so uniqueness is checked against the final category.
+        if ($forcedCategory !== null) {
+            $this->Entity->update(new EntityParams('category', $forcedCategory));
+        }
+
+        // do the CUSTOM ID after everything (especially after the category)
         if (array_key_exists('alternateName', $dataset)) {
             try {
                 $this->Entity->patch(Action::Update, array('custom_id' => (string) $dataset['alternateName']));
@@ -472,6 +1020,238 @@ class Eln extends AbstractZip
         foreach ($dataset['hasPart'] ?? array() as $part) {
             $this->importPart($this->getNodeFromId($part['@id']));
         }
+        $this->restoreUploadOrdering();
+
+        // Prepare the original changelog; restore it once all imported entity IDs are known
+        if (!empty($dataset['subjectOf'])) {
+            $this->changelogsToRestore[] = array(
+                'changelog' => new Changelog($this->Entity),
+                'changes' => $this->updateActionsToChangelog($dataset['subjectOf']),
+            );
+        }
+    }
+
+    /**
+     * Permissions passed to the constructor replace the ones of the .eln, like before they were exported.
+     * Otherwise each column of the .eln that eLabFTW can use is restored, and the others keep the defaults.
+     */
+    private function getPermissions(array $dataset): array
+    {
+        $permissions = array(
+            'canread' => array('base' => ($this->canreadBase ?? self::DEFAULT_TEAM_BASE)->value, 'can' => $this->canread, 'is_immutable' => false),
+            'canwrite' => array('base' => ($this->canwriteBase ?? self::DEFAULT_USER_BASE)->value, 'can' => $this->canwrite, 'is_immutable' => false),
+            'canbook' => array('base' => ($this->canbookBase ?? self::DEFAULT_TEAM_BASE)->value, 'can' => $this->canbook, 'is_immutable' => false),
+        );
+        $exported = $dataset[MakeEln::PERMISSIONS_PROPERTY]['@value'] ?? null;
+        if ($this->canreadBase !== null || $this->canwriteBase !== null || !is_array($exported)) {
+            return $permissions;
+        }
+        $activeBases = BasePermissions::getActiveBase(Config::getConfig()->configArr);
+        foreach (MakeEln::PERMISSIONS_COLUMNS as $column) {
+            $permission = $exported[$column] ?? null;
+            // a .eln from another software can hold anything
+            if (!is_array($permission) || !is_int($permission['base'] ?? null) || !array_key_exists($permission['base'], $activeBases)) {
+                continue;
+            }
+            $permissions[$column] = array(
+                'base' => $permission['base'],
+                'can' => $this->getCanJson($permission),
+                'is_immutable' => $this->isPermissionImmutable($permission),
+            );
+        }
+        return $permissions;
+    }
+
+    /**
+     * Teams and groups are exported by name, users as Person nodes: find their id on this instance
+     * A reference that cannot be resolved is dropped, never replaced by another user, team or group
+     */
+    private function getCanJson(array $permission): string
+    {
+        $can = array('teams' => array(), 'teamgroups' => array(), 'users' => array());
+        foreach ($this->getReferences($permission, 'teams') as $team) {
+            $can['teams'][] = $this->getReferencedTeamId($team, 'name');
+        }
+        foreach ($this->getReferences($permission, 'teamgroups') as $teamgroup) {
+            $teamId = $this->getReferencedTeamId($teamgroup, 'team_name');
+            $name = $teamgroup['name'] ?? null;
+            $can['teamgroups'][] = $teamId !== null && is_string($name) ? $this->getTeamgroupId($teamId, $name) : null;
+        }
+        foreach ($this->getReferences($permission, 'users') as $user) {
+            $personId = $user['@id'] ?? null;
+            $can['users'][] = is_string($personId) ? $this->getMetadataUserReference($personId) : null;
+        }
+        // array_filter() drops the unresolved references: null, and UNKNOWN_USERID for users
+        return json_encode(array_map(
+            fn(array $ids): array => array_values(array_unique(array_filter($ids))),
+            $can,
+        ), JSON_THROW_ON_ERROR);
+    }
+
+    private function getReferences(array $permission, string $key): array
+    {
+        $references = $permission[$key] ?? null;
+        return is_array($references) ? array_filter($references, is_array(...)) : array();
+    }
+
+    /**
+     * The team of the exported entry is the team the entry is imported in, whatever its name
+     */
+    private function getReferencedTeamId(array $reference, string $nameKey): ?int
+    {
+        if (($reference['is_entity_team'] ?? false) === true) {
+            return $this->requester->team;
+        }
+        $name = $reference[$nameKey] ?? null;
+        return is_string($name) ? $this->getTeamId($name) : null;
+    }
+
+    private function restoreEntityStates(): void
+    {
+        foreach ($this->insertedEntities as $inserted) {
+            $entity = $inserted['entity_type']->toInstance($inserted['users'], $inserted['id'], true, true);
+            $dataset = $this->getNodeFromId($inserted['item_@id']);
+            $state = State::fromName($dataset['status'] ?? State::Normal->name);
+            // we use match(true) to be able to match a State and the Locked pseudo-state in the same match
+            match (true) {
+                $state === State::Archived => $entity->patch(Action::Archive, array()),
+                $state === State::Deleted => $entity->patch(Action::Update, array('state' => $state->value)),
+                // Restore locked/unlocked condition.
+                ($dataset['conditionsOfAccess'] ?? '') === 'Locked' => $this->restoreLock($entity, $dataset),
+                default => null,
+            };
+        }
+    }
+
+    private function restoreLock(AbstractEntity $entity, array $dataset): array
+    {
+        $result = $entity->patch(Action::Lock, array());
+        $lockedAt = null;
+        foreach ($dataset['subjectOf'] ?? array() as $action) {
+            if (($action['object'] ?? '') !== 'locked'
+               || ($action['result'] ?? '') !== 'Locked'
+               || !is_string($action['startTime'] ?? null)
+            ) {
+                continue;
+            }
+            $startTime = new DateTimeImmutable($action['startTime']);
+            if ($lockedAt === null || $startTime > $lockedAt) {
+                $lockedAt = $startTime;
+            }
+        }
+        if ($lockedAt !== null) {
+            $entity->update(new ContentParams('locked_at', date('Y-m-d H:i:s', $lockedAt->getTimestamp())));
+        }
+        return $result;
+    }
+
+    /**
+     * Recreate named groups, including empty groups, before importing their members.
+     */
+    private function importGroups(array $dataset): void
+    {
+        $this->groupIds = array('steps' => array(), 'uploads' => array());
+        $this->groupMembers = array('steps' => array(), 'uploads' => array());
+        $this->importedUploads = array();
+        $groups = array();
+        foreach ($dataset['hasPart'] ?? array() as $part) {
+            $group = $this->getNodeFromId($part['@id']);
+            if (!in_array($group['@type'] ?? '', array('HowToSection', 'Collection'), true)) {
+                continue;
+            }
+            // A group belonging to another dataset must not be reused for this entity.
+            if (($group['isPartOf']['@id'] ?? $dataset['@id']) !== $dataset['@id']) {
+                continue;
+            }
+            $groups[$group['@id']] = $group;
+        }
+        $groups = array_values($groups);
+        usort($groups, static fn(array $a, array $b): int => (int) ($a['position'] ?? 0) <=> (int) ($b['position'] ?? 0));
+        foreach ($groups as $group) {
+            $isStepGroup = $group['@type'] === 'HowToSection';
+            $kind = $isStepGroup ? 'steps' : 'uploads';
+            $Groups = $isStepGroup ? new StepGroups($this->Entity) : new UploadGroups($this->Entity);
+            $id = $Groups->postAction(Action::Create, array('title' => $this->transformIfNecessary($group['name'] ?? _('Untitled'))));
+            $this->groupIds[$kind][$group['@id']] = $id;
+            foreach ($group[$isStepGroup ? 'itemListElement' : 'hasPart'] ?? array() as $member) {
+                $this->groupMembers[$kind][$member['@id']] = $id;
+            }
+        }
+    }
+
+    private function getImportedGroupId(array $node, string $kind): ?int
+    {
+        return $this->groupIds[$kind][$node['isPartOf']['@id'] ?? '']
+            ?? $this->groupMembers[$kind][$node['@id']]
+            ?? null;
+    }
+
+    private function restoreUploadOrdering(): void
+    {
+        if ($this->groupIds['uploads'] === array() || $this->importedUploads === array()) {
+            return;
+        }
+        $uploads = array_values($this->importedUploads);
+        usort($uploads, static fn(array $a, array $b): int => $a['position'] <=> $b['position']);
+        $ordering = array();
+        foreach ($uploads as $upload) {
+            $key = $upload['group_id'] ?? 'default';
+            $ordering[$key] ??= array('group_id' => $upload['group_id'], 'upload_ids' => array());
+            $ordering[$key]['upload_ids'][] = $upload['id'];
+        }
+        $this->Entity->Uploads->patch(Action::Update, array('grouped_ordering' => array_values($ordering)));
+    }
+
+    // convert export UpdateAction to changelog dataset
+    private function updateActionsToChangelog(array $actions): array
+    {
+        $changelog = array();
+        foreach ($actions as $action) {
+            if (($action['@type'] ?? '') !== 'UpdateAction') {
+                continue;
+            }
+            $target = is_string($action['object'] ?? null) ? $action['object'] : 'import';
+            $content = is_string($action['result'] ?? null) ? $action['result'] : '';
+            $Author = $this->getChangelogAuthor($action);
+
+            // These targets are rendered as raw HTML in changelog-table.html. Imported
+            // history is untrusted and must pass through the same filter as entity bodies.
+            if (in_array($target, array('body', 'links', 'created'), true)) {
+                $content = Filter::body($content);
+            }
+            $changelog[] = array(
+                'created_at' => new DateTimeImmutable($action['startTime'])->format('Y-m-d H:i:s'),
+                'target' => $target,
+                'content' => $content,
+                'userid' => $Author->getUserid(),
+            );
+        }
+        return $changelog;
+    }
+
+    /**
+     * `about` is a single reference in eLabFTW's own exports, but other software can link several nodes there.
+     * An entity only has one category, so use the first reference that resolves to a named node.
+     */
+    private function getCategoryIdFromAbout(EntityType $entityType, mixed $about): ?int
+    {
+        if (!is_array($about)) {
+            return null;
+        }
+        $references = array_is_list($about) ? $about : array($about);
+        foreach ($references as $reference) {
+            $id = is_array($reference) ? ($reference['@id'] ?? null) : null;
+            if (!is_string($id)) {
+                continue;
+            }
+            $node = $this->getNodeFromId($id);
+            if (!is_string($node['name'] ?? null) || $node['name'] === '') {
+                continue;
+            }
+            $color = is_string($node['color'] ?? null) ? $node['color'] : null;
+            return $this->getCategoryId($entityType, $node['name'], $color);
+        }
+        return null;
     }
 
     private function attrToHtml(array $attr, string $title): string
@@ -495,6 +1275,18 @@ class Eln extends AbstractZip
         }
 
         switch ($part['@type']) {
+            case 'Collection':
+                if (!isset($this->groupIds['uploads'][$part['@id']])) {
+                    break;
+                }
+                // Files can be referenced by both the entity and the collection. importFile deduplicates them.
+                foreach ($part['hasPart'] ?? array() as $reference) {
+                    $file = $this->getNodeFromId($reference['@id']);
+                    if (($file['@type'] ?? '') === 'File') {
+                        $this->importPart($file);
+                    }
+                }
+                break;
             case 'Dataset':
                 $this->Entity->patch(Action::Update, array('bodyappend' => $this->part2html($part)));
                 foreach ($part['hasPart'] ?? array() as $subpart) {
@@ -511,21 +1303,30 @@ class Eln extends AbstractZip
                 $this->importFile($part);
                 break;
             default:
-                return;
         }
     }
 
     private function importFile(array $file): void
     {
-        // note: path transversal vuln is detected and handled by flysystem
-        $filepath = $this->tmpPath . '/' . basename($this->root) . '/' . $file['@id'];
+        $id = (string) $file['@id'];
+        try {
+            $this->assertArchivePathIsSafe($id);
+        } catch (ImproperActionException) {
+            $this->logger->error(sprintf('Skipping file with unsafe @id: %s', $id));
+            return;
+        }
+        if (isset($this->importedUploads[$id])) {
+            return;
+        }
+        $filepath = $this->tmpDir . '/' . basename($this->root) . '/' . $id;
+        $this->logger->debug(sprintf('Importing file: %s', $filepath));
         // fix for bloxberg attachments containing : character
         $filepath = strtr($filepath, ':', '_');
         // quick patch to fix issue with | in the title, but we will need a proper fix to avoid the need for such patches...
         $filepath = strtr($filepath, '|', '_');
         $filepath = strtr($filepath, '"', '_');
 
-        $hasher = new LocalFileHash($filepath);
+        $hasher = new FileHash($this->tmpFs, $filepath);
         $hash = $hasher->getHash();
         // CHECKSUM
         if ($this->verifyChecksum && $hash !== $file['sha256']) {
@@ -541,13 +1342,19 @@ class Eln extends AbstractZip
             }
         }
         // CREATE
-        $newUploadId = $this->Entity->Uploads->create(new CreateUpload(
+        $groupId = $this->getImportedGroupId($file, 'uploads');
+        $newUploadId = $this->Entity->Uploads->create(new CreateUploadFromFs(
+            $this->tmpFs,
             $file['name'] ?? basename($file['@id']),
             $filepath,
-            $hasher,
             $this->transformIfNecessary($file['description'] ?? '', true) ?: null,
-            state: ($file['creativeWorkStatus'] ?? '') === State::Archived->name ? State::Archived : State::Normal
-        ));
+            state: ($file['creativeWorkStatus'] ?? '') === State::Archived->name ? State::Archived : State::Normal,
+        ), groupId: $groupId);
+        $this->importedUploads[$file['@id']] = array(
+            'id' => $newUploadId,
+            'group_id' => $groupId,
+            'position' => (int) ($file['position'] ?? count($this->importedUploads)),
+        );
         // the alternateName holds the previous long_name of the file
         if (!empty($file['alternateName'])) {
             // read the newly created upload so we can get the new long_name to replace the old in the body

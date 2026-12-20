@@ -13,9 +13,12 @@ declare(strict_types=1);
 namespace Elabftw\Make;
 
 use DateTimeImmutable;
-use Elabftw\Elabftw\App;
+use Elabftw\Elabftw\BuildInfo;
+use Elabftw\Models\Instance2Rors;
 use ZipStream\ZipStream;
 use Override;
+
+use function array_map;
 
 /**
  * Abstract class for creating an ELN archive
@@ -24,7 +27,7 @@ abstract class AbstractMakeEln extends AbstractMakeZip
 {
     protected const string HASH_ALGO = 'sha256';
 
-    protected const int INTERNAL_ELN_VERSION = 105;
+    protected const int INTERNAL_ELN_VERSION = 109;
 
     protected string $extension = '.eln';
 
@@ -36,6 +39,8 @@ abstract class AbstractMakeEln extends AbstractMakeZip
 
     protected array $processedEntities = array();
 
+    protected array $processedEntityFolders = array();
+
     protected DateTimeImmutable $creationDateTime;
 
     // the array that will be converted to json-ld
@@ -44,8 +49,10 @@ abstract class AbstractMakeEln extends AbstractMakeZip
     // name of the folder containing everything
     protected string $root;
 
-    public function __construct(protected ZipStream $Zip)
-    {
+    public function __construct(
+        protected ZipStream $Zip,
+        protected Instance2Rors $instance2Rors,
+    ) {
         parent::__construct($Zip);
 
         $this->creationDateTime = new DateTimeImmutable();
@@ -61,7 +68,6 @@ abstract class AbstractMakeEln extends AbstractMakeZip
                     'conformsTo' => array('@id' => 'https://w3id.org/ro/crate/1.2'),
                     'dateCreated' => $this->creationDateTime->format(DateTimeImmutable::ATOM),
                     'sdPublisher' => array('@id' => '#publisher'),
-                    'version' => '1.0',
                 ),
             ),
         );
@@ -82,6 +88,7 @@ abstract class AbstractMakeEln extends AbstractMakeZip
             'logo' => 'https://www.elabftw.net/img/elabftw-logo-only.svg',
             'slogan' => 'A free and open source electronic lab notebook.',
             'url' => 'https://www.elabftw.net',
+            'memberOf' => $this->getInstanceRors(),
             'parentOrganization' => array('@id' => 'https://www.deltablot.com'),
         );
     }
@@ -92,7 +99,17 @@ abstract class AbstractMakeEln extends AbstractMakeZip
         return $this->root . $this->extension;
     }
 
-    // Create Action: https://www.researchobject.org/ro-crate/1.1/provenance.html#recording-changes-to-ro-crates
+    protected function getInstanceRors(): array
+    {
+        return array_map(
+            static fn(array $row): array => array(
+                '@id' => 'https://ror.org/' . $row['ror'],
+            ),
+            $this->instance2Rors->readAll()
+        );
+    }
+
+    // Create Action: https://www.researchobject.org/ro-crate/specification/1.2/provenance.html
     protected function getCreateActionNode(): array
     {
         return array(
@@ -111,7 +128,7 @@ abstract class AbstractMakeEln extends AbstractMakeZip
                 '@id' => 'https://www.elabftw.net',
                 '@type' => 'SoftwareApplication',
                 'name' => 'eLabFTW',
-                'version' => App::INSTALLED_VERSION,
+                'version' => BuildInfo::VERSION,
                 'identifier' => 'https://www.elabftw.net',
             ),
         );

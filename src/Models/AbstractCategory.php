@@ -12,10 +12,15 @@ declare(strict_types=1);
 
 namespace Elabftw\Models;
 
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Traits\EntityTrait;
+use Elabftw\Params\OrderingParams;
 use Elabftw\Traits\SortableTrait;
+use Override;
 use PDO;
+
+use function is_int;
+use function sprintf;
 
 /**
  * A category is a status for experiments and item type for db item
@@ -50,20 +55,7 @@ abstract class AbstractCategory extends AbstractRest
         return $res;
     }
 
-    abstract public function create(string $title, ?string $color = null): int;
-
-    public function getDefault(): ?int
-    {
-        // there should be only one because upon making a status default,
-        // all the others are made not default
-        $sql = 'SELECT id FROM ' . $this->table . ' WHERE is_default = true AND team = :team LIMIT 1';
-        $req = $this->Db->prepare($sql);
-        $req->bindParam(':team', $this->Teams->id, PDO::PARAM_INT);
-        $this->Db->execute($req);
-
-        // if there is no default status, null is fine
-        return (int) $req->fetchColumn() ?: null;
-    }
+    abstract public function create(string $title, ?string $color = null, ?string $colorFg = null): int;
 
     protected function getUsersCanwriteName(): string
     {
@@ -72,12 +64,38 @@ abstract class AbstractCategory extends AbstractRest
 
     protected function canWriteOrExplode(): void
     {
-        if ($this->Teams->bypassWritePermission) {
-            return;
+        // without a team we cannot know the team settings: fail closed
+        if ($this->Teams->id === null) {
+            throw new ForbiddenException();
         }
         $property = sprintf('users_canwrite_%s', $this->getUsersCanwriteName());
-        if ($this->Teams->teamArr[$property] === 0 and !$this->Teams->Users->isAdmin) {
-            throw new IllegalActionException();
+        // the admin check must target the team of the category, not the one we are logged in
+        if (($this->Teams->teamArr[$property] ?? 0) === 0 and !$this->Teams->Users->isAdminOfTeam($this->Teams->id)) {
+            throw new ForbiddenException();
         }
+    }
+
+    #[Override]
+    protected function canReorderOrExplode(OrderingParams $params): void
+    {
+        $this->canWriteOrExplode();
+    }
+
+    #[Override]
+    protected function getOrderingTable(): string
+    {
+        return $this->table;
+    }
+
+    #[Override]
+    protected function getOrderingOwnerColumn(): string
+    {
+        return 'team';
+    }
+
+    #[Override]
+    protected function getOrderingOwnerId(): int
+    {
+        return $this->Teams->id ?? throw new ForbiddenException();
     }
 }

@@ -12,14 +12,20 @@ declare(strict_types=1);
 
 namespace Elabftw\Models;
 
-use Elabftw\Enums\BasePermissions;
+use Elabftw\Elabftw\EntitySqlBuilder;
 use Elabftw\Enums\EntityType;
 use Elabftw\Enums\State;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Models\Users\Users;
-use Elabftw\Services\UsersHelper;
 use Override;
 use PDO;
+
+use function array_map;
+use function json_decode;
+use function sprintf;
+use function usort;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * Read the unfinished steps of items or experiments to display in to-do list.
@@ -49,18 +55,23 @@ final class UnfinishedSteps extends AbstractRest
 
     private function getSteps(EntityType $model): array
     {
-        $sql = 'SELECT entity.id, entity.title, stepst.finished, stepst.steps_body, stepst.steps_id
+        // JSON_ARRAYAGG has no length limit, unlike GROUP_CONCAT (group_concat_max_len), and bodies can contain any character
+        $sql = 'SELECT entity.id, entity.title, stepst.steps
             FROM ' . $model->value . " as entity
             CROSS JOIN (
-                SELECT item_id, finished,
-                GROUP_CONCAT(entity_steps.body ORDER BY entity_steps.ordering SEPARATOR '|') AS steps_body,
-                GROUP_CONCAT(entity_steps.id ORDER BY entity_steps.ordering SEPARATOR '|') AS steps_id
+                SELECT item_id,
+                JSON_ARRAYAGG(JSON_OBJECT('id', entity_steps.id, 'body', entity_steps.body, 'ordering', entity_steps.ordering)) AS steps
                 FROM " . $model->value . '_steps as entity_steps
                 WHERE finished = 0 GROUP BY item_id
             ) AS stepst ON (stepst.item_id = entity.id)';
 
         $sql .= ' JOIN users2teams ON (users2teams.users_id = entity.userid AND users2teams.teams_id = :teamid)';
-        $sql .= ' WHERE ' . ($this->teamScoped ? $this->getTeamWhereClause($model) : 'entity.userid = :userid');
+        $sql .= ' WHERE ' . ($this->teamScoped ? '1 = 1' : 'entity.userid = :userid');
+        // only normal entries are read below, so the conditions on deleted entries are not needed
+        $sql .= new EntitySqlBuilder($model->toInstance($this->Users))->getCanFilter('canread', false);
+        if ($this->teamScoped) {
+            $sql .= ' AND entity.team = :teamid';
+        }
 
         $sql .= sprintf(' AND entity.state = %d GROUP BY entity.id ORDER BY entity.id DESC', State::Normal->value);
         $req = $this->Db->prepare($sql);
@@ -80,75 +91,13 @@ final class UnfinishedSteps extends AbstractRest
     private function cleanUpResult(array $res): array
     {
         foreach ($res as &$entity) {
-            $stepIDs = explode('|', $entity['steps_id']);
-            $stepsBodies = explode('|', $entity['steps_body']);
-
-            $entitySteps = array();
-            foreach ($stepIDs as $key => $stepID) {
-                $entitySteps[] = array($stepID, $stepsBodies[$key]);
-            }
-            $entity['steps'] = $entitySteps;
-            unset($entity['steps_body'], $entity['steps_id'], $entity['finished']);
+            $steps = json_decode($entity['steps'], true, 512, JSON_THROW_ON_ERROR);
+            // JSON_ARRAYAGG doesn't take an ORDER BY
+            usort($steps, static fn(array $a, array $b): int => array($a['ordering'], $a['id']) <=> array($b['ordering'], $b['id']));
+            // keep the previous output format: list of [id (as string), body]
+            $entity['steps'] = array_map(static fn(array $step): array => array((string) $step['id'], $step['body'] ?? ''), $steps);
         }
 
         return $res;
-    }
-
-    private function getTeamWhereClause(EntityType $model): string
-    {
-        // add team id filter for items + pub/org visibility filter
-        $sql = sprintf(
-            "%s AND (
-                (JSON_EXTRACT(entity.canread, '$.base') = %d OR JSON_EXTRACT(entity.canread, '$.base') = %d)
-                AND users2teams.users_id = entity.userid
-            )",
-            $model === EntityType::Items ? 'entity.team = :teamid' : '1 = 1',
-            BasePermissions::Full->value,
-            BasePermissions::Organization->value,
-        );
-
-        // add team filter
-        $sql .= sprintf(
-            " OR (JSON_EXTRACT(entity.canread, '$.base') = %d AND users2teams.users_id = entity.userid)",
-            BasePermissions::Team->value,
-        );
-
-        // add user filter
-        $sql .= sprintf(
-            " OR JSON_EXTRACT(entity.canread, '$.base') = %d ",
-            BasePermissions::User->value,
-        );
-
-        // add entities in useronly visibility only if we own them
-        $sql .= sprintf(
-            " OR (JSON_EXTRACT(entity.canread, '$.base') = %d AND entity.userid = :userid)",
-            BasePermissions::UserOnly->value,
-        );
-
-        // look for teams
-        $UsersHelper = new UsersHelper($this->Users->userData['userid']);
-        $teamsOfUser = $UsersHelper->getTeamsIdFromUserid();
-        foreach ($teamsOfUser as $team) {
-            $sql .= sprintf(
-                ' OR (%d MEMBER OF (entity.canread->>"$.teams"))',
-                $team,
-            );
-        }
-
-        // look for teamgroups
-        $teamgroupsOfUser = array_column((new TeamGroups($this->Users))->readGroupsFromUser(), 'id');
-        if (!empty($teamgroupsOfUser)) {
-            foreach ($teamgroupsOfUser as $teamgroup) {
-                $sql .= sprintf(
-                    ' OR (%d MEMBER OF (entity.canread->>"$.teamgroups"))',
-                    $teamgroup,
-                );
-            }
-        }
-
-        // look for our userid in users part of the json
-        $sql .= ' OR (:userid MEMBER OF (entity.canread->>"$.users"))';
-
-        return sprintf('(%s)', $sql);
     }
 }

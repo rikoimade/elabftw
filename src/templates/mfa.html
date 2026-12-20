@@ -2,10 +2,15 @@
 
 {% block body %}
 
-<section class='text-center my-4'>
-  <img src='/assets/images/logo.png' alt='elabftw' title='elabftw' class='col-md-3' />
+<div class='text-center'>
+  <div class='logo logo-light'>
+     <img src='/api/v2/instance/branding/{{ constant('Elabftw\\Enums\\Branding::Light').value }}?format=binary' alt='eLabFTW'>
+  </div>
+  <div class='logo logo-dark'>
+     <img src='/api/v2/instance/branding/{{ constant('Elabftw\\Enums\\Branding::Dark').value }}?format=binary' alt='eLabFTW'>
+  </div>
   <h1 class='mt-4'><i class='mr-2 fas fa-mobile-screen'></i>{{ 'Two Factor Authentication'|trans }}</h1>
-</section>
+</div>
 
 <form method='post' action='app/controllers/LoginController.php' autocomplete='off'>
   <input type='hidden' name='auth_type' value='mfa'>
@@ -15,7 +20,7 @@
   {{ App.Session.get('csrf')|csrf }}
   {% if mfaNewSecret %}
     <div class='col-md-6 text-center mx-auto my-4'>
-      <p class='text-muted'>{{ 'Enable two factor authentication for your account to increase its security. %sSee documentation%s.'|trans|format("<a class='external-link' target='_blank' rel='noopener' href='https://doc.elabftw.net/user-guide.html#what-is-two-factor-authentication'>", "</a>")|raw }}</p>
+      <p class='text-muted'>{{ 'Enable two factor authentication for your account to increase its security. %sSee documentation%s.'|trans|format("<a class='external-link' target='_blank' rel='noopener' href='https://doc.elabftw.net/docs/usage/user-guide/settings#what-is-two-factor-authentication'>", "</a>")|raw }}</p>
       <p class='my-3'>
         {% if App.Session.has('enforce_mfa') %}
           {{ 'It is mandatory to activate 2FA.'|trans }}
@@ -35,7 +40,6 @@
               <button title='{{ 'Copy to clipboard'|trans }}' class='btn btn-ghost' type='button' data-action='copy-to-clipboard' data-target='mfa_secret'><i class='fas fa-clone'></i></button>
             </div>
             <input class='form-control text-center' value='{{ mfaNewSecret|formatMfaSecret }}' id='mfa_secret' disabled readonly />
-            <input type='hidden' name='mfa_secret' value='{{ mfaNewSecret }}'>
           </div>
         </div>
       </div>

@@ -12,26 +12,32 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
+use Elabftw\Auth\Impersonation;
+use Elabftw\Auth\ImpersonationGuard;
 use Elabftw\Enums\Language;
 use Elabftw\Enums\Messages;
 use Elabftw\Enums\ThemeVariant;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\AppException;
+use Elabftw\Exceptions\ForbiddenException;
+use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Exceptions\UnauthorizedException;
 use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Models\Users\AuthenticatedUser;
 use Elabftw\Models\Config;
 use Elabftw\Models\ExperimentsCategories;
+use Elabftw\Models\ExperimentsStatus;
+use Elabftw\Models\ItemsStatus;
 use Elabftw\Models\ResourcesCategories;
 use Elabftw\Models\Notifications\UserNotifications;
 use Elabftw\Models\Teams;
 use Elabftw\Models\Users\Users;
+use Elabftw\Services\TeamsHelper;
 use Elabftw\Traits\TwigTrait;
 use Exception;
 use Monolog\Handler\ErrorLogHandler;
 use Monolog\Logger;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
-use Symfony\Component\HttpFoundation\InputBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\Session\FlashBagAwareSessionInterface;
@@ -44,6 +50,12 @@ use function intdiv;
 use function putenv;
 use function setlocale;
 use function textdomain;
+use function array_merge;
+use function array_key_exists;
+use function array_key_first;
+use function bind_textdomain_codeset;
+use function sprintf;
+use function time;
 
 /**
  * This is a super class holding various global objects
@@ -52,13 +64,6 @@ final class App
 {
     use TwigTrait;
 
-    public const string INSTALLED_VERSION = '5.4.0-beta';
-
-    // this version format is used to compare with last_seen_version of users
-    // major is untouched, and minor and patch are padded with one 0 each
-    // we should be pretty safe from ever reaching 100 as a minor or patch version!
-    public const int INSTALLED_VERSION_INT = 50400;
-
     /** @psalm-suppress PossiblyUnusedProperty this property is used in twig templates */
     public array $notifsArr = array();
 
@@ -66,7 +71,14 @@ final class App
 
     public array $itemsCategoryArr = array();
 
+    // statuses of the current team, read once per request for the sidebar filters and the pages listing them
+    public array $experimentsStatusArr = array();
+
+    public array $itemsStatusArr = array();
+
     public Teams $Teams;
+
+    private ?int $sessionExpiresAt = null;
 
     public function __construct(
         public Request $Request,
@@ -91,53 +103,81 @@ final class App
     //    |_.__/ \___/ \___/ \__|   //
     //                              //
     //-*-*-*-*-*-*-**-*-*-*-*-*-*-*-//
-    public function boot(): void
-    {
-        // load the Users with a userid if we are auth and not anon
-        try {
-            if ($this->Session->has('is_auth') && $this->Session->get('userid') !== 0) {
-                $this->loadUser(new AuthenticatedUser(
-                    $this->Session->get('userid'),
-                    $this->Session->get('team'),
-                ));
-            }
-            // maybe the team in session is not valid anymore because sysadmin changed team, so logout user
-            // see #4051
-        } catch (IllegalActionException) {
+    public function boot(
+        ?AnonymousUser $requestUser = null,
+    ): void {
+        $this->handleSessionExpiration();
+
+        if ($this->Session->get('is_anon') === 1 && !$this->Config->configArr['anon_users']) {
             $this->Session->invalidate();
             throw new UnauthorizedException();
         }
 
-        // ANONYMOUS
-        if ($this->Session->get('is_anon') === 1) {
-            // anon user only has access to a subset of pages
-            $allowedPages = array(
-                'ApiController.php',
-                'database.php',
-                'download.php',
-                'experiments.php',
-                'index.php',
-                'logout.php',
-                'make.php',
-            );
-            if (!in_array(basename($this->Request->getScriptName()), $allowedPages, true)) {
+        if ($requestUser !== null) {
+            $this->loadUser($requestUser);
+        } else {
+            try {
+                if (
+                    $this->Session->has('is_auth')
+                    && $this->Session->get('userid') !== 0
+                ) {
+                    $userid = (int) $this->Session->get('userid');
+                    $team = (int) $this->Session->get('team');
+                    if (!new TeamsHelper($team)->isActiveUserInTeam($userid)) {
+                        throw new ForbiddenException();
+                    }
+                    $this->loadUser(new AuthenticatedUser($userid, $team));
+                    $this->loadImpersonation();
+                }
+            } catch (ForbiddenException) {
+                $this->Session->invalidate();
                 throw new UnauthorizedException();
             }
+            // outside of the try block above: a refused request must not kill the session
+            if ($this->Users->impersonatorId !== null) {
+                $Guard = new ImpersonationGuard();
+                $Guard->assertAllowed($this->Request);
+                // whatever happens next in this request, nothing can be written in the name of the impersonated user
+                Db::getConnection()->setReadOnly(!$Guard->canWrite($this->Request));
+            }
 
-            $this->loadUser(new AnonymousUser(
-                $this->Session->get('team'),
-                Language::tryFrom($this->getLang()) ?? Language::EnglishGB,
-            ));
+            if ($this->Session->get('is_anon') === 1) {
+                // anon user only has access to a subset of pages
+                $allowedPages = array(
+                    'ApiController.php',
+                    'database.php',
+                    'download.php',
+                    'experiments.php',
+                    'index.php',
+                    'logout.php',
+                    'make.php',
+                );
+                if (!in_array(basename($this->Request->getScriptName()), $allowedPages, true)) {
+                    throw new UnauthorizedException();
+                }
+
+                $this->loadUser(new AnonymousUser(
+                    $this->Session->get('team'),
+                    Language::tryFrom($this->getLang()) ?? Language::EnglishGB,
+                ));
+            }
         }
 
         $this->Teams = new Teams($this->Users, $this->Users->team);
         if ($this->Users->team) {
             $ExperimentsCategory = new ExperimentsCategories($this->Teams);
-            $this->experimentsCategoryArr = $ExperimentsCategory->readAll($ExperimentsCategory->getQueryParams(new InputBag(array('limit' => 9999))));
+            $this->experimentsCategoryArr = $ExperimentsCategory->selectAll();
             $ResourcesCategory = new ResourcesCategories($this->Teams);
-            $this->itemsCategoryArr = $ResourcesCategory->readAll($ResourcesCategory->getQueryParams(new InputBag(array('limit' => 9999))));
+            $this->itemsCategoryArr = $ResourcesCategory->selectAll();
+            $this->experimentsStatusArr = new ExperimentsStatus($this->Teams)->selectAll();
+            $this->itemsStatusArr = new ItemsStatus($this->Teams)->selectAll();
         }
         $this->initi18n();
+    }
+
+    public function isAnonymous(): bool
+    {
+        return $this->Users instanceof AnonymousUser;
     }
 
     /**
@@ -152,7 +192,8 @@ final class App
                 array_merge(
                     array(
                         'App' => $this,
-                        'langsArr' => Language::getAllHuman(),
+                        'langsArr' => $this->getLanguages(),
+                        'sessionExpiresAt' => $this->sessionExpiresAt,
                     ),
                     $variables,
                 )
@@ -173,12 +214,30 @@ final class App
         if ($this->Users instanceof AuthenticatedUser) {
             return $this->Users->userData['lang'];
         }
-        // we can also set it in Session (even when anon)
-        if ($this->Session->has('lang')) {
+        $languages = $this->getLanguages();
+        // Recheck session values in case the policy has changed since they were saved.
+        if ($this->Session->has('lang') && array_key_exists($this->Session->get('lang'), $languages)) {
             return $this->Session->get('lang');
         }
-        // default lang is the server configured one
-        return $this->Config->configArr['lang'];
+        $default = $this->Config->configArr['lang'];
+        if (array_key_exists($default, $languages)) {
+            return $default;
+        }
+        return (string) (array_key_first($languages) ?? Language::EnglishGB->value);
+    }
+
+    public function getLanguages(): array
+    {
+        return $this->Users instanceof AuthenticatedUser
+            ? Language::getAllHuman()
+            : $this->Config->getAllowedUnauthenticatedLanguages();
+    }
+
+    public function setLang(Language $language): void
+    {
+        if (array_key_exists($language->value, $this->getLanguages())) {
+            $this->Session->set('lang', $language->value);
+        }
     }
 
     /** @psalm-suppress PossiblyUnusedMethod this method is used in twig templates */
@@ -197,16 +256,25 @@ final class App
 
     public function getResponseFromException(Exception $e): Response
     {
-        // generate a unique error so user can communicate this error to support and it's easy to find in the logs
-        $errorIdent = Tools::getUuidv4();
-        $this->Log->error('', array(array('userid' => $this->Session->get('userid'), 'error-identifier' => $errorIdent), array('Exception' => $e)));
-        $template = 'error.html';
+        $userid = $this->Session->get('userid') ?? -1;
+        $requestId = $_SERVER['ELABFTW_REQUEST_ID'] ?? '';
+
+        if ($e instanceof AppException) {
+            $e->emitLog($this->Log, $userid);
+            $message = $e->getHttpCode() >= Response::HTTP_INTERNAL_SERVER_ERROR
+                ? Messages::CriticalError->toHuman()
+                : $e->getMessage();
+
+            return $this->getErrorResponse($message, $e->getHttpCode(), $requestId);
+        }
+
+        $this->Log->error('', array(
+            array('userid' => $userid),
+            array('Exception' => $e),
+        ));
+
         $error = Messages::CriticalError;
-        $renderArr = array('error' => sprintf('%s %s', $error->toHuman(), $errorIdent));
-        $Response = new Response();
-        $Response->setContent($this->render($template, $renderArr));
-        $Response->setStatusCode($error->toHttpCode());
-        return $Response;
+        return $this->getErrorResponse($error->toHuman(), $error->toHttpCode(), $requestId);
     }
 
     public function getThemeVariant(): ThemeVariant
@@ -219,6 +287,63 @@ final class App
         // 2. anon & guest preference (cookie)
         $cookie = $this->Request->cookies->getInt('theme_variant');
         return ThemeVariant::tryFrom($cookie) ?? ThemeVariant::Auto;
+    }
+
+    private function getErrorResponse(string $message, int $status, string $requestId): Response
+    {
+        return new Response(
+            $this->render('error.html', array(
+                'error' => $message,
+                'requestId' => $requestId,
+            )),
+            $status,
+        );
+    }
+
+    private function handleSessionExpiration(): void
+    {
+        if (!$this->Session->has('is_auth')) {
+            return;
+        }
+
+        $autologoutTime = (int) $this->Config->configArr['autologout_time'];
+
+        if ($autologoutTime <= 0) {
+            $this->Session->remove('session_expires_at');
+            return;
+        }
+
+        $now = time();
+        $expiresAt = (int) ($this->Session->get('session_expires_at') ?? 0);
+
+        if ($expiresAt !== 0 && $expiresAt <= $now) {
+            $this->Session->invalidate();
+            throw new UnauthorizedException();
+        }
+
+        $this->sessionExpiresAt = $now + $autologoutTime;
+        $this->Session->set('session_expires_at', $this->sessionExpiresAt);
+    }
+
+    /**
+     * If a Sysadmin/Admin is impersonating the loaded user, make sure it is still allowed and keep track of it
+     */
+    private function loadImpersonation(): void
+    {
+        $Impersonation = new Impersonation(
+            $this->Session,
+            $this->Config->configArr[Impersonation::CONFIG_KEY] === '1',
+        );
+        if (!$Impersonation->isActive()) {
+            return;
+        }
+        try {
+            $Impersonation->validate();
+        } catch (ImproperActionException) {
+            // treat any reason to stop as a permission issue: the session will be killed
+            throw new ForbiddenException();
+        }
+        $this->Users->impersonatorId = $Impersonation->getImpersonatorId();
     }
 
     /**

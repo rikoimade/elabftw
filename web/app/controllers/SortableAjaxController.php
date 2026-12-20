@@ -14,7 +14,7 @@ namespace Elabftw\Elabftw;
 use Elabftw\Enums\Messages;
 use Elabftw\Enums\Orderable;
 use Elabftw\Exceptions\DatabaseErrorException;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Exceptions\UnauthorizedException;
 use Elabftw\Models\Experiments;
@@ -24,16 +24,20 @@ use Elabftw\Models\Items;
 use Elabftw\Models\ItemsStatus;
 use Elabftw\Models\ItemsTypes;
 use Elabftw\Models\ResourcesCategories;
+use Elabftw\Models\Steps;
 use Elabftw\Models\Teams;
 use Elabftw\Models\Templates;
 use Elabftw\Models\Todolist;
 use Elabftw\Params\ExtraFieldsOrderingParams;
+use Elabftw\Params\Guard;
 use Elabftw\Params\OrderingParams;
 use Exception;
 use JsonException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 
 use function dirname;
+use function _;
+use function json_decode;
 
 /**
  * Update ordering of various things
@@ -68,24 +72,32 @@ try {
 
     switch ($OrderingParams->table) {
         case Orderable::ExperimentsCategories:
-            $Entity = new ExperimentsCategories(new Teams($App->Users));
+            $Entity = new ExperimentsCategories(new Teams($App->Users, $App->Users->team));
             break;
         case Orderable::ResourcesCategories:
-            $Entity = new ResourcesCategories(new Teams($App->Users));
+            $Entity = new ResourcesCategories(new Teams($App->Users, $App->Users->team));
             break;
         case Orderable::ExperimentsStatus:
-            $Entity = new ExperimentsStatus(new Teams($App->Users));
+            $Entity = new ExperimentsStatus(new Teams($App->Users, $App->Users->team));
             break;
         case Orderable::ItemsStatus:
-            $Entity = new ItemsStatus(new Teams($App->Users));
+            $Entity = new ItemsStatus(new Teams($App->Users, $App->Users->team));
             break;
         case Orderable::ExperimentsSteps:
-            $model = new Experiments($App->Users);
-            $Entity = $model->Steps;
+            $entityId = Guard::getNonZeroPositiveIntValueOfRequiredParam(
+                'id',
+                (array) ($reqBody['entity'] ?? array()),
+            );
+            $model = new Experiments($App->Users, $entityId);
+            $Entity = new Steps($model);
             break;
         case Orderable::ItemsSteps:
-            $model = new Items($App->Users);
-            $Entity = $model->Steps;
+            $entityId = Guard::getNonZeroPositiveIntValueOfRequiredParam(
+                'id',
+                (array) ($reqBody['entity'] ?? array()),
+            );
+            $model = new Items($App->Users, $entityId);
+            $Entity = new Steps($model);
             break;
         case Orderable::Todolist:
             $Entity = new Todolist($App->Users->userData['userid']);
@@ -94,24 +106,26 @@ try {
             $Entity = new Templates($App->Users);
             break;
         case Orderable::ExperimentsTemplatesSteps:
-            $model = new Templates($App->Users);
-            $Entity = $model->Steps;
+            $entityId = Guard::getNonZeroPositiveIntValueOfRequiredParam(
+                'id',
+                (array) ($reqBody['entity'] ?? array()),
+            );
+            $model = new Templates($App->Users, $entityId);
+            $Entity = new Steps($model);
             break;
         case Orderable::ItemsTypesSteps:
-            $model = new ItemsTypes($App->Users);
-            $Entity = $model->Steps;
+            $entityId = Guard::getNonZeroPositiveIntValueOfRequiredParam(
+                'id',
+                (array) ($reqBody['entity'] ?? array()),
+            );
+            $model = new ItemsTypes($App->Users, $entityId);
+            $Entity = new Steps($model);
             break;
         default:
-            throw new IllegalActionException('Bad table for updateOrdering.');
+            throw new ImproperActionException('Bad table for updateOrdering.');
     }
     $Entity->updateOrdering($OrderingParams);
-} catch (IllegalActionException $e) {
-    $App->Log->notice('', array(array('userid' => $App->Session->get('userid')), array('IllegalAction', $e->getMessage())));
-    $Response->setData(array(
-        'res' => false,
-        'msg' => Messages::InsufficientPermissions->toHuman(),
-    ));
-} catch (ImproperActionException | UnauthorizedException $e) {
+} catch (ForbiddenException | ImproperActionException | UnauthorizedException $e) {
     $Response->setData(array(
         'res' => false,
         'msg' => $e->getMessage(),

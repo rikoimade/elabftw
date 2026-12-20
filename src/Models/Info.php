@@ -12,12 +12,16 @@ declare(strict_types=1);
 
 namespace Elabftw\Models;
 
-use Elabftw\Elabftw\App;
+use Elabftw\Elabftw\BuildInfo;
 use Elabftw\Elabftw\Tools;
 use Elabftw\Interfaces\QueryParamsInterface;
+use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Models\Users\Users;
 use Override;
 use PDO;
+
+use function array_merge;
+use function json_decode;
 
 /**
  * Display information about the instance
@@ -25,6 +29,11 @@ use PDO;
 final class Info extends AbstractRest
 {
     private const int DEFAULT_HIST_BUCKET_SIZE = 120;
+
+    public function __construct(private ?Users $requester = null)
+    {
+        parent::__construct();
+    }
 
     #[Override]
     public function getApiPath(): string
@@ -35,6 +44,9 @@ final class Info extends AbstractRest
     #[Override]
     public function readAll(?QueryParamsInterface $queryParams = null): array
     {
+        if ($this->requester instanceof AnonymousUser) {
+            return array();
+        }
         if ($queryParams && $queryParams->getQuery()->has('hist')) {
             $columns = $queryParams->getQuery()->has('columns') ? $queryParams->getQuery()->getInt('columns') : null;
             return $this->hist($columns);
@@ -43,8 +55,8 @@ final class Info extends AbstractRest
         $Uploads = new Uploads(new Experiments(new Users()));
         $Uploads->readFilesizeSum();
         $base = array(
-            'elabftw_version' => App::INSTALLED_VERSION,
-            'elabftw_version_int' => App::INSTALLED_VERSION_INT,
+            'elabftw_version' => BuildInfo::VERSION,
+            'elabftw_version_int' => BuildInfo::VERSION_INT,
             'ts_balance' => (int) $Config->configArr['ts_balance'],
             'ts_limit' => (int) $Config->configArr['ts_limit'],
             'uploads_filesize_sum' => $Uploads->readFilesizeSum(),

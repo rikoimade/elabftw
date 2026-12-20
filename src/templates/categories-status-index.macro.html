@@ -1,4 +1,5 @@
-{% macro catstatidx(type, table, subtitle, infotip, sourceArr, emptyWarning, modalTitle, newNamePlaceholder, teamName) %}
+{% macro catstatidx(type, table, subtitle, infotip, sourceArr, emptyWarning, modalTitle, newNamePlaceholder, teamName, isAdmin, canWrite) %}
+{% set hasForegroundColor = type in ['experiments_categories', 'resources_categories'] %}
 <h2>{{ teamName }}</h2>
 <div class='mb-5 d-flex justify-content-between'>
   <div class='d-flex'>
@@ -6,8 +7,11 @@
     {% include 'infotip.html' with {text: infotip} %}
   </div>
   {# CREATE NEW BUTTON the div around the button is necessary or the button itself gets resized on small viewports #}
-  <div>
-    <button type='button' class='btn btn-primary' data-action='toggle-modal' data-target='createCatStatModal'>{{ 'Create'|trans }}</button>
+  {% set disabled = not canWrite %}
+  <div class='{{ disabled ? 'infotip infotip-end' }}'>
+    {# without write access the page stays visible but read-only #}
+    <button type='button' class='btn btn-primary' {% if canWrite %}data-action='toggle-modal' data-target='createCatStatModal'{% else %}disabled{% endif %}>{{ 'Create'|trans }}</button>
+    {% if disabled %}<p class='infotip-text'>{{ 'This option has been disabled by your admin.'|trans }}</p>{% endif %}
   </div>
 </div>
 
@@ -15,10 +19,11 @@
   {% if sourceArr|length == 0 %}
     <p>{{ emptyWarning|raw }}</p>
   {% endif %}
-  <ul class='list-group sortable d-flex' data-axis='y' data-table='{{ table }}'>
+  <ul class='list-group {{ canWrite ? 'sortable' }} d-flex' data-axis='y' data-table='{{ table }}'>
     {% for cat in sourceArr %}
-      <li id='expcat_{{ cat.id }}' data-statusid='expcat_{{ cat.id }}' class='list-group-item'>
-        <ul class='list-inline'>
+      <li id='expcat_{{ cat.id }}' data-statusid='expcat_{{ cat.id }}' data-catstat-row class='list-group-item'>
+      <ul class='list-inline d-flex flex-wrap align-items-start mb-0'>
+          {% if canWrite %}
           <li class='list-inline-item'>
             <span class='draggable sortableHandle'>
               <i class='fas fa-grip-vertical fa-fw'></i>
@@ -31,20 +36,49 @@
           </li>
 
           <li class='list-inline-item align-top'>
-            <label for='expcatColor_{{ cat.id }}'>{{ 'Color'|trans }}</label>
+            <label for='expcatColor_{{ cat.id }}'>{{ (hasForegroundColor ? 'Background color' : 'Color')|trans }}</label>
             <input class='form-control color-input' type='color' id='expcatColor_{{ cat.id }}' data-trigger='change' data-model='teams/current/{{ type }}/{{ cat.id }}' data-target='color' value='#{{ cat.color }}' />
           </li>
 
-          <li class='list-inline-item'>
-            <label for='expcatIsPrivate_{{ cat.id }}'>{{ 'Mark as private'|trans }}</label>
-            <label class='switch ucp-align'><span class='sr-only'>{{ 'Mark as private'|trans }}</span>
-              <input type='checkbox' autocomplete='off' data-trigger='change' data-model='teams/current/{{ type }}/{{ cat.id }}' data-target='is_private' {{ cat.is_private ? 'checked="checked"' }} id='expcatIsPrivate_{{ cat.id }}'>
-              <span class='slider'></span>
-            </label>
-          </li>
+          {% if hasForegroundColor %}
+              <li class='list-inline-item align-top'>
+                  <label for='expcatColorFg_{{ cat.id }}'>{{ 'Text color'|trans }}</label>
+                  <input class='form-control color-input' type='color' id='expcatColorFg_{{ cat.id }}' data-trigger='change' data-model='teams/current/{{ type }}/{{ cat.id }}' data-target='color_fg' value='#{{ cat.color_fg|default('ffffff') }}' />
+              </li>
+              <li class='list-inline-item'>
+                  <span class='d-block mb-2'>{{ 'Preview'|trans }}</span>
+                  <div class='d-flex align-items-center catstat-preview-content'>
+                      <span data-catstat-preview class='catstat-btn category-btn' style='--bg: #{{ cat.color }}; --fg: #{{ cat.color_fg|default('ffffff') }}'>{{ cat.title }}</span>
+                      <span data-catstat-contrast class='small ml-2'></span>
+                  </div>
+              </li>
+          {% endif %}
+          {% else %}
+            {# READ-ONLY: show the title in its colors instead of inputs #}
+            <li class='list-inline-item align-self-center'>
+              {% if hasForegroundColor %}
+                <span class='catstat-btn category-btn d-inline-block' style='--bg: #{{ cat.color }}; --fg: #{{ cat.color_fg|default('ffffff') }}' data-cy='expcatName'>{{ cat.title }}</span>
+              {% else %}
+                <span class='catstat-btn status-btn d-inline-block' data-cy='expcatName'><i class='fas fa-circle fa-fw' style='--bg: #{{ cat.color }}'></i>{{ cat.title }}</span>
+              {% endif %}
+            </li>
+          {% endif %}
 
-          <li class='list-inline-item'>
-            <button type='button' data-id='{{ cat.id }}' data-endpoint='{{ type }}' data-action='destroy-catstat' class='btn btn-danger' >{{ 'Delete'|trans }}</button>
+          {# MARK AS PRIVATE #}
+          <li class='list-inline-item ml-auto d-flex align-items-center align-self-center'>
+              <div class='d-flex align-items-center catstat-privacy mr-3'>
+                  {# toggle between locked/unlocked icon for private category #}
+                  <span class='catstat-privacy-indicator mr-2' aria-hidden='true'>
+                    <i class='fas fa-lock private-icon'></i>
+                    <i class='fas fa-lock-open public-icon'></i>
+                  </span>
+                  <label for='expcatIsPrivate_{{ cat.id }}' class='mb-0 mr-2'>{{ 'Mark as private'|trans }}</label>
+                  <label class='switch ucp-align {{ not isAdmin ? 'disabled' }}'><span class='sr-only'>{{ 'Mark as private'|trans }}</span>
+                      <input type='checkbox' autocomplete='off' data-trigger='change' data-model='teams/current/{{ type }}/{{ cat.id }}' data-target='is_private' {{ cat.is_private ? 'checked="checked"' }} {{ not isAdmin ? 'disabled="disabled"' }} id='expcatIsPrivate_{{ cat.id }}'>
+                      <span class='slider'></span>
+                  </label>
+              </div>
+              <button type='button' data-id='{{ cat.id }}' data-endpoint='{{ type }}' {% if canWrite %}data-action='destroy-catstat'{% else %}disabled{% endif %} class='btn btn-danger-ghost' title='{{ 'Delete'|trans }}' aria-label='{{ 'Delete'|trans }}'><i class='fas fa-fw fa-trash-alt'></i></button>
           </li>
         </ul>
       </li>
@@ -53,6 +87,7 @@
 </div>
 
 {# MODAL FOR CREATION: name and color #}
+{% if canWrite %}
 <div class='modal fade' id='createCatStatModal' tabindex='-1' role='dialog' aria-labelledby='createCatStatModalLabel'>
   <div class='modal-dialog' role='document'>
     <div class='modal-content'>
@@ -62,27 +97,38 @@
           <span aria-hidden='true'>&times;</span>
         </button>
       </div>
-      <div class='modal-body'>
-          <div class='d-flex justify-content-between mb-2'>
-            <label for='createCatStatName' class='col-form-label'>{{ 'Name'|trans }}</label>
-            <input class='form-control col-md-6' type='text' name='name' placeholder='{{ newNamePlaceholder }}' required id='createCatStatName' />
-          </div>
-          <hr>
-
-          <div class='d-flex justify-content-between'>
-            <label for='createCatStatColor' class='col-form-label'>{{ 'Color'|trans }}</label>
-            <div class='d-flex flex-row'>
-              <span class='p-2 rounded hl-hover-gray mr-1' data-action='reload-color'><i class='fas fa-rotate'></i></span>
-              <input class='form-control randomColor col-md-6 color-input' type='color' name='color' id='createCatStatColor' />
+      <form id='createCatStatForm' aria-label='{{ modalTitle }}'>
+        <div class='modal-body'>
+            <div class='d-flex justify-content-between mb-2'>
+              <label for='createCatStatName' class='col-form-label'>{{ 'Name'|trans }}</label>
+              <input class='form-control col-md-6' type='text' name='name' placeholder='{{ newNamePlaceholder }}' required id='createCatStatName' />
             </div>
-          </div>
-      </div>
+            <hr>
+            {% if hasForegroundColor %}
+                <div class='d-flex justify-content-between'>
+                    <label for='createCatStatColorFg' class='col-form-label'>
+                        {{ 'Text color'|trans }}
+                    </label>
+                    <input class='form-control col-md-3 color-input' type='color' name='color_fg' id='createCatStatColorFg' value='#ffffff'/>
+                </div>
+            {% endif %}
 
-      <div class='modal-footer'>
-        <button type='button' class='btn btn-ghost' data-dismiss='modal'>{{ 'Cancel'|trans }}</button>
-        <button type='button' data-endpoint='{{ type }}' data-action='create-catstat' class='btn btn-primary'>{{ 'Create'|trans }}</button>
-      </div>
+            <div class='d-flex justify-content-between'>
+              <label for='createCatStatColor' class='col-form-label'>{{ 'Color'|trans }}</label>
+              <div class='d-flex flex-row'>
+                <button aria-label='{{ 'Change color'|trans }}' title='{{ 'Change color'|trans }}' type='button' class='btn btn-ghost mr-1' data-action='reload-color'><i class='fas fa-rotate'></i></button>
+                <input class='form-control randomColor col-md-6 color-input' type='color' name='color' id='createCatStatColor' />
+              </div>
+            </div>
+        </div>
+
+        <div class='modal-footer'>
+          <button type='button' class='btn btn-ghost' data-dismiss='modal'>{{ 'Cancel'|trans }}</button>
+          <button type='submit' data-endpoint='{{ type }}' data-action='create-catstat' class='btn btn-primary'>{{ 'Create'|trans }}</button>
+        </div>
+      </form>
     </div>
   </div>
 </div>
+{% endif %}
 {% endmacro %}

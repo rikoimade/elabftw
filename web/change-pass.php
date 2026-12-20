@@ -13,15 +13,14 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use Elabftw\Enums\PasswordComplexity;
-use Elabftw\Exceptions\AppException;
 use Elabftw\Exceptions\DemoModeException;
-use Elabftw\Exceptions\IllegalActionException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Services\ResetPasswordKey;
 use Exception;
 use Symfony\Component\HttpFoundation\Response;
 
 use function time;
+use function _;
 
 /**
  * Form to reset the password
@@ -40,7 +39,7 @@ try {
     }
     // make sure this page is accessed with a key
     if (!$App->Request->query->has('key')) {
-        throw new IllegalActionException('Bad parameters in url.');
+        throw new ImproperActionException('Bad parameters in url.');
     }
 
     // validate the key to show error if the key is expired
@@ -56,8 +55,6 @@ try {
         'passwordInputPattern' => $passwordComplexity->toPattern(),
     );
     $Response->setContent($App->render($template, $renderArr));
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

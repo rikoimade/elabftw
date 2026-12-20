@@ -13,25 +13,18 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use Elabftw\Controllers\ExperimentsCategoriesController;
-use Elabftw\Exceptions\AppException;
-use Elabftw\Exceptions\ForbiddenException;
 use Exception;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Experiments categories
+ * Experiment categories
  */
 require_once 'app/init.inc.php';
 
 $Response = new Response();
 
 try {
-    if ($App->Teams->teamArr['users_canwrite_experiments_categories'] === 0 && !$App->Users->isAdmin) {
-        throw new ForbiddenException();
-    }
     $Response = new ExperimentsCategoriesController($App)->getResponse();
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

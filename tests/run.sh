@@ -17,28 +17,24 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# if there are no custom env_file, touch one, as this will trigger an error
-if [ ! -f tests/elabftw-user.env ]; then
-    touch tests/elabftw-user.env
+# make sure elabftw/elabimg:ci exists locally (elabtmp depends on it)
+if ! docker image inspect elabftw/elabtmp:edge >/dev/null 2>&1; then
+    docker build -t elabftw/elabtmp:edge --build-arg ELABIMG_TAG=edge -f containers/elabtmp/Dockerfile .
 fi
 
 # launch a fresh environment if needed
 if [ -z "$(docker ps -q -f name=mysqltmp)" ]; then
-    docker compose -f tests/docker-compose.yml up -d --quiet-pull
+    docker compose -f containers/mysqltmp/docker-compose.yml up -d --quiet-pull
+    docker compose -f containers/elabtmp/docker-compose.yml up -d --quiet-pull
     # give some time for containers to start
     echo -n "Waiting for containers to start..."
     while [ "$(docker inspect -f {{.State.Health.Status}} elabtmp)" != "healthy" ]; do echo -n .; sleep 2; done; echo
 fi
-# we need to add the parser because it's in cache/ and it's tmpfs mounted now
-docker exec -it elabtmp yarn buildparser
+
 if [ "${SKIP_TWIGCS:-0}" -ne 1 ]; then
     echo "▶ Running twigcs. Use SKIP_TWIGCS=1 to disable."
     docker exec -it elabtmp yarn twigcs
 fi
-# fix permissions on cache folders
-docker exec -it elabtmp mkdir -p cache/purifier/{HTML,CSS,URI} cache/{elab,mpdf,twig}
-worker_user=$(docker exec -it elabtmp tail -n1 /etc/shadow |awk -F ":" '{print $1}')
-docker exec -it elabtmp chown -R "$worker_user":"$worker_user" cache
 
 # populate the database
 if [ "${SKIP_POPULATE:-0}" -ne 1 ]; then
@@ -46,7 +42,17 @@ if [ "${SKIP_POPULATE:-0}" -ne 1 ]; then
     docker exec -it elabtmp bin/init db:populate src/tools/populate-config.yml.dist -y --fast
 fi
 # RUN TESTS
-# when trying to use a bash variable to hold the skip api options, I ran into issues that this option doesn't exist, so the command is entirely duplicated instead
+# phpunit writes its cache, the coverage reports and the error_log (see phpunit.xml.dist) in there
+docker exec -it elabtmp mkdir -p tests/_output
+# coverage is opt-in because it slows down the run: use COVERAGE=1 to collect it
+# coverage reports are written in tests/_output
+COVERAGE_ARGS=()
+if [ "${COVERAGE:-0}" = "1" ]; then
+    echo "▶ Collecting code coverage."
+    COVERAGE_ARGS=(--coverage-text --only-summary-for-coverage-text --coverage-html tests/_output/coverage --coverage-clover tests/_output/coverage.xml)
+else
+    echo "▶ Not collecting code coverage. Use COVERAGE=1 to enable."
+fi
 if [ "${1:-}" = "unit" ]; then
     # Remove "unit" from the list of arguments, we are going to allow multiple arguments (test files) so this one should be excluded from the list.
     shift
@@ -57,21 +63,19 @@ if [ "${1:-}" = "unit" ]; then
         # Loop through each test file and run it individually
         for TEST_FILE in "${TEST_FILES[@]}"; do
           echo "Running test: $TEST_FILE"
-          # verbose flag allows to see fwrite debug statements
-          docker exec -it elabtmp php vendor/bin/codecept run "$TEST_FILE" --verbose --skip apiv2 --skip cypress
+          # with several files, each run writes the coverage reports again: they are for the last file only
+          docker exec -it elabtmp php vendor/bin/phpunit ${COVERAGE_ARGS[@]+"${COVERAGE_ARGS[@]}"} "$TEST_FILE"
         done
     else
         echo "Running all unit tests."
         # Run all tests if no file is specified
-        docker exec -it elabtmp php vendor/bin/codecept run --verbose --skip apiv2 --skip cypress --coverage --coverage-html --coverage-xml
+        docker exec -it elabtmp php vendor/bin/phpunit ${COVERAGE_ARGS[@]+"${COVERAGE_ARGS[@]}"}
     fi
-elif [ "${1:-}" = "api" ]; then
-    docker exec -it elabtmp php vendor/bin/codecept run --skip unit --skip cypress --coverage --coverage-html --coverage-xml
 # acceptance with cypress
 elif [ "${1:-}" = "cy" ]; then
     if [ -z "$(docker images -q elab-cypress 2>/dev/null)" ]; then
         echo "Building fresh cypress image..."
-        docker build -q -t elab-cypress -f tests/elab-cypress.Dockerfile .
+        docker build -q -t elab-cypress -f containers/cypress/Dockerfile .
     fi
     if [ -z "$(docker container ls -aq -f name=^elab-cypress$)" ]; then
         echo "Launching fresh cypress container..."
@@ -85,13 +89,9 @@ elif [ "${1:-}" = "cy" ]; then
     # copy the artifacts in cypress output folder
     docker cp elab-cypress:/home/node/tests/cypress/videos/. ./tests/cypress/videos
     docker cp elab-cypress:/home/node/tests/cypress/screenshots/. ./tests/cypress/screenshots
-    # copy codecoverage reports
-    docker cp elabtmp:/elabftw/tests/_output/c3tmp/codecoverage.tar ./tests/_output/cypress-coverage.tar
-    mkdir -p ./tests/_output/cypress-coverage-html \
-        && tar -xf ./tests/_output/cypress-coverage.tar -C ./tests/_output/cypress-coverage-html
-    docker cp elabtmp:/elabftw/tests/_output/c3tmp/codecoverage.clover.xml ./tests/_output/cypress-coverage.clover.xml
 else
-    docker exec -it elabtmp php vendor/bin/codecept run --skip cypress --coverage --coverage-html
+    # run unit tests (with coverage if COVERAGE=1)
+    docker exec -it elabtmp php vendor/bin/phpunit ${COVERAGE_ARGS[@]+"${COVERAGE_ARGS[@]}"}
 fi
 
 # all tests succeeded, display a koala

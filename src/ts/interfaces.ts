@@ -36,7 +36,7 @@ interface Todoitem {
 interface UnfinishedEntities {
   id: number;
   title: string;
-  steps: Array<string>;
+  steps: [string, string][];
 }
 
 interface CheckableItem {
@@ -53,6 +53,8 @@ interface Selected {
   experiments_tags: number[];
   users_experiments: number[];
   users_resources: number[];
+  users_experiments_templates: number[];
+  users_resources_templates: number[];
   tags: number[];
   userid: number;
   team: number;
@@ -65,6 +67,14 @@ enum Method {
   POST = 'POST',
   PATCH = 'PATCH',
   DELETE = 'DELETE',
+}
+
+// mirrors the BookingApprovalStatus php enum
+enum BookingApprovalStatus {
+  NoApproval = 0,
+  Pending = 1,
+  Approved = 2,
+  Rejected = 3,
 }
 
 enum ProcurementState {
@@ -90,6 +100,8 @@ enum Action {
   CreateProcurementRequest = 'createprocurementrequest',
   Disable2fa = 'disable2fa',
   Duplicate = 'duplicate',
+  EmailBookers = 'emailbookers',
+  EmailTeam = 'emailteam',
   Finish = 'finish',
   ForceLock = 'forcelock',
   ForceUnlock = 'forceunlock',
@@ -109,6 +121,7 @@ enum Action {
   Timestamp = 'timestamp',
   Unarchive = 'unarchive',
   Unreference = 'unreference',
+  UpdateEntries = 'updateentries',
   UpdateMetadataField = 'updatemetadatafield',
   UpdatePassword = 'updatepassword',
   UpdateTag = 'updatetag',
@@ -117,14 +130,20 @@ enum Action {
   // Dspace Actions
   GetCollections = 'getcollections',
   GetTypes = 'gettypes',
+  // InvenioRDM Actions
+  GetCommunities = 'getcommunities',
+  GetResourceTypes = 'getresourcetypes',
+  GetLicenses = 'getlicenses',
 }
 
 enum Model {
   Apikey = 'apikeys',
+  AuditLogs = 'audit_logs',
   Comment = 'comments',
   Compounds = 'compounds',
   Config = 'config',
   FavTag = 'favtags',
+  GhsStatements = 'ghs_statements',
   Idp = 'idps',
   IdpsSources = 'idps_sources',
   ItemsStatus = 'items_status',
@@ -157,6 +176,14 @@ enum EntityType {
   Item = 'items',
   ItemType = 'items_types',
   Template = 'experiments_templates',
+  Other = 'other',
+}
+
+enum SingularEntityType {
+  Experiment = 'experiment',
+  Item = 'item',
+  ItemType = 'item_type',
+  Template = 'experiment_template',
   Other = 'other',
 }
 
@@ -204,19 +231,44 @@ interface Entity {
 
 export {
   Action,
-  BinaryValue,
-  Categories,
-  CheckableItem,
-  Entity,
+  BookingApprovalStatus,
   EntityType,
+  SingularEntityType,
   FileType,
   Method,
   Model,
   ProcurementState,
-  ResponseMsg,
-  Selected,
   LinkSubModel,
   Target,
+};
+
+// query params of the reaction search in show mode, read by ReactionSearch on the server
+export const REACTION_SEARCH_PARAMS = ['reaction_q', 'reaction_structure', 'reaction_structure_type', 'reaction_exact', 'reaction_role', 'reaction_compound', 'reaction_item', 'reaction_key'];
+
+export type PasswordLabels = {
+  length: string;
+  letters: string;
+  digit: string;
+  special: string;
+  met: string;
+  notMet: string;
+  showPassword: string;
+};
+
+export type PasswordOptions = {
+  minLength: number;
+  complexity: number;
+  pattern: string;
+  title: string;
+};
+
+export type {
+  BinaryValue,
+  Categories,
+  CheckableItem,
+  Entity,
+  ResponseMsg,
+  Selected,
   Todoitem,
   UnfinishedEntities,
   Upload,

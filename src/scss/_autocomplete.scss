@@ -6,7 +6,38 @@
  * @package elabftw
  */
 
-@use './variables';
+.elab-autocomplete {
+  background-color: var(--white);
+  border: 1px solid var(--medium);
+  border-radius: 3px;
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
+  box-sizing: border-box;
+  color: var(--strongest);
+  list-style: none;
+  margin: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0;
+  position: absolute;
+  // Above Bootstrap's modal (1050), including popups appended inside it.
+  z-index: 1060;
+}
+
+.elab-autocomplete-option {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding: 3px 8px;
+
+  &[aria-selected='true'] {
+    background-color: var(--superlight);
+    color: var(--mediumstrong);
+  }
+
+  &[aria-disabled='true'] {
+    color: var(--medium);
+    cursor: default;
+  }
+}
 
 .rte-autocomplete {
   border: 1px solid rgba(0, 0, 0, 0.2);
@@ -26,7 +57,7 @@
     border-right: 7px solid transparent;
     content: '';
     display: inline-block;
-    left: 9px;
+    left: var(--rte-autocomplete-arrow-left, 9px);
     position: absolute;
     top: -7px;
   }
@@ -37,7 +68,7 @@
     border-right: 6px solid transparent;
     content: '';
     display: inline-block;
-    left: 10px;
+    left: calc(var(--rte-autocomplete-arrow-left, 9px) + 1px);
     position: absolute;
     top: -6px;
   }

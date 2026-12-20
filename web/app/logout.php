@@ -11,9 +11,11 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
+use Elabftw\AuditEvent\ImpersonationStopped;
 use Elabftw\AuditEvent\UserLogout;
 use Elabftw\Auth\Saml as SamlAuth;
-use Elabftw\Enums\AuthType;
+use Elabftw\Auth\SamlLogout;
+use Elabftw\Enums\AuthMethod;
 use Elabftw\Enums\Messages;
 use Elabftw\Exceptions\UnauthorizedException;
 use Elabftw\Models\AuditLogs;
@@ -27,15 +29,27 @@ use OneLogin\Saml2\Settings as SamlSettings;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
 
+use function count;
+use function implode;
+use function setcookie;
+use function time;
+
 require_once 'init.inc.php';
 
 $redirectUrl = '/login.php';
 
-$destroySession = function () use ($App): void {
-    if ($App->Users instanceof AuthenticatedUser) {
-        $App->Users->invalidateToken();
+// when impersonating, the user really logging out is the impersonator, not the impersonated user
+$loggedInUser = $App->Users;
+if ($App->Users instanceof AuthenticatedUser && $App->Users->impersonatorId !== null) {
+    AuditLogs::create(new ImpersonationStopped($App->Users->impersonatorId, $App->Users->userData['userid']));
+    $loggedInUser = new AuthenticatedUser($App->Users->impersonatorId);
+}
+
+$destroySession = function () use ($App, $loggedInUser): void {
+    if ($loggedInUser instanceof AuthenticatedUser) {
+        $loggedInUser->invalidateToken();
         // create an event in the audit log (only for authenticated users)
-        AuditLogs::create(new UserLogout($App->Users->userData['userid'], $App->Users->userData['userid']));
+        AuditLogs::create(new UserLogout($loggedInUser->userData['userid'], $loggedInUser->userData['userid']));
     }
 
     // kill session
@@ -62,7 +76,7 @@ $destroySession = function () use ($App): void {
 };
 
 // now if we are logged in through external auth, hit the external auth url
-if ((int) ($App->Users->userData['auth_service'] ?? 0) === AuthType::External->asService()) {
+if ((int) ($loggedInUser->userData['auth_service'] ?? 0) === AuthMethod::External->value) {
     $redirectUrl = $App->Config->configArr['logout_url'];
     if (empty($redirectUrl)) {
         $redirectUrl = '/login.php';
@@ -121,7 +135,7 @@ if ($App->Request->query->has('sls') && ($App->Request->query->has('SAMLRequest'
     $samlAuthLib = new SamlAuthLib($settings);
 
     // destroy Session and create response if needed
-    $samlRedirectUrl = $samlAuthLib->processSLO(false, null, false, $destroySession, true);
+    $samlRedirectUrl = SamlLogout::process($samlAuthLib, $destroySession);
 
     $errors = $samlAuthLib->getErrors();
 

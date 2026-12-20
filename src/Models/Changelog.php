@@ -15,12 +15,15 @@ namespace Elabftw\Models;
 use Elabftw\Elabftw\Db;
 use Elabftw\Elabftw\Env;
 use Elabftw\Interfaces\ContentParamsInterface;
+use Elabftw\Models\Users\AnonymousUser;
+use Elabftw\Services\WebhookEmitter;
 use PDO;
 
 use function is_string;
 use function rtrim;
 use function sprintf;
 use function strtr;
+use function date;
 
 /**
  * All about changelog tables
@@ -48,7 +51,7 @@ final class Changelog
                 return false;
             }
             /** @psalm-suppress PossiblyNullArgument */
-            $content = sprintf('Depending on your instance configuration, the change in the body is possibly recorded in the revisions. <a href="revisions.php?type=%s&amp;item_id=%d">See revisions page.</a>', $this->entity->entityType->value, $this->entity->id);
+            $content = sprintf('The change in the body is recorded in the revisions. <a href="revisions.php?type=%s&amp;item_id=%d">See revisions page.</a>', $this->entity->entityType->value, $this->entity->id);
         }
         $sql = 'INSERT INTO ' . $this->entity->entityType->value . '_changelog (entity_id, users_id, target, content) VALUES (:entity_id, :users_id, :target, :content)';
         $req = $this->Db->prepare($sql);
@@ -56,11 +59,22 @@ final class Changelog
         $req->bindParam(':users_id', $this->entity->Users->userData['userid'], PDO::PARAM_INT);
         $req->bindValue(':target', $params->getTarget());
         $req->bindParam(':content', $content);
-        return $this->Db->execute($req);
+        $res = $this->Db->execute($req);
+        if ($res) {
+            // the changelog is where "something changed" is already recorded, so it is also
+            // where outgoing events are emitted from
+            WebhookEmitter::fromChangelog($this->entity, $params->getTarget());
+        }
+        return $res;
     }
 
     public function readAll(): array
     {
+        // like the body revisions, the history is not for anonymous users: it keeps values
+        // (e.g. metadata snapshots) from before the entry was made public, or since changed
+        if ($this->entity->Users instanceof AnonymousUser) {
+            return array();
+        }
         $sql = "SELECT ch.created_at, ch.target, ch.content, CONCAT(users.firstname, ' ', users.lastname) AS fullname, ch.users_id AS userid
             FROM " . $this->entity->entityType->value . '_changelog AS ch LEFT JOIN users ON (users.userid = ch.users_id)
             WHERE entity_id = :entity_id ORDER BY created_at DESC';
@@ -89,5 +103,27 @@ final class Changelog
             }
         }
         return $changes;
+    }
+
+    // Replace import-generated changelog entries with the original exported changelog.
+    public function replaceAll(array $changelog): void
+    {
+        $sql = 'DELETE FROM ' . $this->entity->entityType->value . '_changelog WHERE entity_id = :entity_id';
+        $req = $this->Db->prepare($sql);
+        $req->bindValue(':entity_id', $this->entity->id, PDO::PARAM_INT);
+        $this->Db->execute($req);
+
+        foreach ($changelog as $change) {
+            $sql = 'INSERT INTO ' . $this->entity->entityType->value . '_changelog
+            (entity_id, users_id, target, content, created_at)
+            VALUES (:entity_id, :users_id, :target, :content, :created_at)';
+            $req = $this->Db->prepare($sql);
+            $req->bindValue(':entity_id', $this->entity->id, PDO::PARAM_INT);
+            $req->bindValue(':users_id', (int) ($change['userid'] ?? $this->entity->Users->userData['userid']), PDO::PARAM_INT);
+            $req->bindValue(':target', (string) ($change['target'] ?? 'import'));
+            $req->bindValue(':content', (string) ($change['content'] ?? ''));
+            $req->bindValue(':created_at', (string) ($change['created_at'] ?? date('Y-m-d H:i:s')));
+            $this->Db->execute($req);
+        }
     }
 }

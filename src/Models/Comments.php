@@ -13,14 +13,21 @@ declare(strict_types=1);
 namespace Elabftw\Models;
 
 use Elabftw\Enums\Action;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Enums\AccessType;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Models\Notifications\CommentCreated;
+use Elabftw\Models\Users\AnonymousUser;
+use Elabftw\Models\Users\Users;
 use Elabftw\Params\CommentParam;
 use Elabftw\Traits\SetIdTrait;
 use Override;
 use PDO;
+
+use function array_unique;
+use function array_values;
+use function sprintf;
 
 /**
  * All about the comments
@@ -46,7 +53,11 @@ class Comments extends AbstractRest
     #[Override]
     public function readOne(): array
     {
-        $this->Entity->canOrExplode('read');
+        // comments are discussions between team members: the page does not show them to anonymous users, even on a public entry
+        if ($this->Entity->Users instanceof AnonymousUser) {
+            throw new ForbiddenException();
+        }
+        $this->Entity->canOrExplode(AccessType::Read);
         $sql = 'SELECT ' . $this->Entity->entityType->value . "_comments.*,
             CONCAT(users.firstname, ' ', users.lastname) AS fullname,
             users.firstname, users.lastname, users.orcid, users.email
@@ -63,7 +74,10 @@ class Comments extends AbstractRest
     #[Override]
     public function readAll(?QueryParamsInterface $queryParams = null): array
     {
-        $this->Entity->canOrExplode('read');
+        if ($this->Entity->Users instanceof AnonymousUser) {
+            return array();
+        }
+        $this->Entity->canOrExplode(AccessType::Read);
         $sql = 'SELECT ' . $this->Entity->entityType->value . "_comments.*,
             CONCAT(users.firstname, ' ', users.lastname) AS fullname,
             users.firstname, users.lastname, users.orcid, users.email
@@ -92,7 +106,7 @@ class Comments extends AbstractRest
 
     public function update(CommentParam $params): bool
     {
-        $this->Entity->canOrExplode('read');
+        $this->Entity->canOrExplode(AccessType::Read);
         $this->canWriteOrExplode();
         // note: we're using a strict WHERE clause here to prevent writing comments from someone else
         $sql = 'UPDATE ' . $this->Entity->entityType->value . '_comments SET
@@ -108,7 +122,7 @@ class Comments extends AbstractRest
     }
 
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
         $this->canWriteOrExplode();
         $sql = 'DELETE FROM ' . $this->Entity->entityType->value . '_comments WHERE id = :id AND userid = :userid AND item_id = :item_id';
@@ -141,7 +155,7 @@ class Comments extends AbstractRest
     {
         $comment = $this->readOne();
         if ($comment['immutable'] === 1) {
-            throw new IllegalActionException();
+            throw new ForbiddenException();
         }
     }
 
@@ -151,17 +165,23 @@ class Comments extends AbstractRest
     protected function createNotifications(): void
     {
         $comments = $this->readAll();
-        $userids = array_values(array_unique(array_column($comments, 'userid')));
-        // add the owner
-        $userids[] = $this->Entity->entityData['userid'];
+        // start by adding the owner
+        $recipients = array($this->Entity->entityData['userid']);
+        // then loop over comments to add participants
+        foreach ($comments as $comment) {
+            $recipients[] = $comment['userid'];
+        }
+        // make sure everyone only gets one notification: remove duplicates
+        $userids = array_values(array_unique($recipients));
         foreach ($userids as $userid) {
             // skip commenter
             if ($userid === $this->Entity->Users->userData['userid']) {
                 continue;
             }
+            $targetUser = new Users($userid);
             /** @psalm-suppress PossiblyNullArgument */
-            $Notif = new CommentCreated($this->Entity->entityType->toPage(), $this->Entity->id, $this->Entity->Users->userData['userid']);
-            $Notif->create($userid);
+            $Notif = new CommentCreated($targetUser, $this->Entity->entityType->toPage(), $this->Entity->id, $this->Entity->Users->userData['userid']);
+            $Notif->create();
         }
     }
 }

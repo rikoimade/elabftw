@@ -13,10 +13,20 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use Elabftw\Exceptions\DatabaseErrorException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ResourceNotFoundException;
 use PDO;
 use PDOException;
 use PDOStatement;
+
+use function _;
+use function hash;
+use function hrtime;
+use function json_encode;
+use function preg_match;
+use function preg_replace;
+use function round;
+use function trim;
 
 /**
  * Connect to the database with a singleton class
@@ -24,6 +34,10 @@ use PDOStatement;
 final class Db
 {
     public const int DUPLICATE_CONSTRAINT_ERROR = 1062;
+
+    private bool $profileQueries;
+
+    private int $queryLogMinMs;
 
     private PDO $connection;
 
@@ -34,12 +48,22 @@ final class Db
     private int $nq = 0;
 
     /**
+     * When true, only statements that read are allowed. It is the last line of defense for a read-only session
+     * (impersonation): whatever request reaches the models, nothing can be written.
+     * The flag lives in this object, never in the MySQL connection, so it cannot leak to another request through a persistent connection.
+     */
+    private bool $readOnly = false;
+
+    /**
      * Construct of a singleton is private
      *
      * @throws PDOException If it cannot connect to the database
      */
     private function __construct()
     {
+        $this->profileQueries = Env::asBool('DB_QUERY_PROFILING');
+        $this->queryLogMinMs = Env::asInt('DB_QUERY_LOG_MIN_MS');
+
         $pdoOptions = array();
         // throw exception if error
         $pdoOptions[PDO::ATTR_ERRMODE] = PDO::ERRMODE_EXCEPTION;
@@ -93,6 +117,7 @@ final class Db
      */
     public function prepare(string $sql): PDOStatement
     {
+        $this->assertCanRun($sql);
         $this->nq++;
         return $this->connection->prepare($sql);
     }
@@ -102,13 +127,19 @@ final class Db
      */
     public function execute(PDOStatement $req): bool
     {
+        $startedAt = hrtime(true);
         try {
             $res = $req->execute();
         } catch (PDOException $e) {
             if (Env::asBool('DEV_MODE')) {
-                debug_print_backtrace();
+                App::getDefaultLogger()->debug(
+                    'SQL execution failed',
+                    array('exception' => $e),
+                );
             }
             throw new DatabaseErrorException($e->errorInfo ?? array('OOPS', 42, 'where error?'));
+        } finally {
+            $this->logQuery($req->queryString, $startedAt);
         }
         if (!$res) {
             throw new DatabaseErrorException(array('OOPS', 42, 'Something went wrong :/'));
@@ -136,12 +167,24 @@ final class Db
      */
     public function q(string $sql): PDOStatement
     {
-        $res = $this->connection->query($sql);
+        $this->assertCanRun($sql);
+        $startedAt = hrtime(true);
+        try {
+            $res = $this->connection->query($sql);
+        } finally {
+            $this->logQuery($sql, $startedAt);
+        }
         if ($res === false) {
             throw new DatabaseErrorException(array('OOPS', 42, 'Something went wrong :/'));
         }
 
         return $res;
+    }
+
+    // little wrapper to return rowCount()
+    public function qToRowCount(string $sql): int
+    {
+        return $this->q($sql)->rowCount();
     }
 
     /**
@@ -150,6 +193,16 @@ final class Db
     public function lastInsertId(): int
     {
         return (int) $this->connection->lastInsertId();
+    }
+
+    public function setReadOnly(bool $readOnly): void
+    {
+        $this->readOnly = $readOnly;
+    }
+
+    public function isReadOnly(): bool
+    {
+        return $this->readOnly;
     }
 
     /**
@@ -163,5 +216,75 @@ final class Db
     public function getAttribute(int $attr): ?string
     {
         return $this->connection->getAttribute($attr);
+    }
+
+    public function bindNullableInt(PDOStatement $req, string $param, ?int $value): void
+    {
+        $req->bindValue($param, $value, $value === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
+    }
+
+    public function beginTransaction(): bool
+    {
+        return $this->connection->beginTransaction();
+    }
+
+    public function inTransaction(): bool
+    {
+        return $this->connection->inTransaction();
+    }
+
+    public function commit(): bool
+    {
+        return $this->connection->commit();
+    }
+
+    public function rollBack(): bool
+    {
+        return $this->connection->rollBack();
+    }
+
+    private function logQuery(string $sql, int $startedAt): void
+    {
+        if (!$this->profileQueries) {
+            return;
+        }
+
+        $durationMs = (hrtime(true) - $startedAt) / 1_000_000;
+        if ($durationMs < $this->queryLogMinMs) {
+            return;
+        }
+
+        $normalizedSql = preg_replace('/\\s+/', ' ', trim($sql)) ?? $sql;
+        $entry = json_encode(array(
+            'event' => 'sql_query',
+            'request_id' => $_SERVER['ELABFTW_REQUEST_ID'] ?? '',
+            'duration_ms' => round($durationMs, 3),
+            'query_id' => hash('sha256', $normalizedSql),
+            // Do not log bound values: they can contain secrets or personal data.
+            'sql' => $normalizedSql,
+        ));
+
+        if ($entry !== false) {
+            $logger = App::getDefaultLogger();
+            $logger->debug($entry);
+        }
+    }
+
+    private function assertCanRun(string $sql): void
+    {
+        if (!$this->readOnly || $this->isReadQuery($sql)) {
+            return;
+        }
+        throw new ForbiddenException(_('This session is read-only: nothing can be modified.'));
+    }
+
+    private function isReadQuery(string $sql): bool
+    {
+        if (preg_match('/^[\s(]*(SELECT|SHOW|EXPLAIN|DESCRIBE)\b/i', $sql) === 1) {
+            return true;
+        }
+        // a common table expression can also precede a write: WITH ... UPDATE/DELETE/INSERT
+        return preg_match('/^[\s(]*WITH\b/i', $sql) === 1
+            && preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE)\b/i', $sql) !== 1;
     }
 }

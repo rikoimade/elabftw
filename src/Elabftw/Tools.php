@@ -12,8 +12,13 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
+use Elabftw\Markdown\DisplayMathExtension;
+use League\CommonMark\Environment\Environment;
 use League\CommonMark\Exception\UnexpectedEncodingException;
-use League\CommonMark\GithubFlavoredMarkdownConverter;
+use League\CommonMark\Extension\CommonMark\CommonMarkCoreExtension;
+use League\CommonMark\Extension\GithubFlavoredMarkdownExtension;
+use League\CommonMark\MarkdownConverter;
+use Symfony\Component\HttpFoundation\Request;
 
 use function bin2hex;
 use function date;
@@ -25,6 +30,14 @@ use function mb_substr;
 use function sha1;
 use function str_split;
 use function trim;
+use function chr;
+use function explode;
+use function is_array;
+use function ord;
+use function sprintf;
+use function vsprintf;
+use function preg_match;
+use function strtolower;
 
 /**
  * Toolbelt full of useful functions
@@ -50,16 +63,20 @@ final class Tools
     {
         $config = array(
             'allow_unsafe_links' => false,
+            'html_input' => 'strip',
             'max_nesting_level' => 42,
         );
 
         try {
-            $converter = new GithubFlavoredMarkdownConverter($config);
+            $environment = new Environment($config);
+            $environment->addExtension(new CommonMarkCoreExtension());
+            $environment->addExtension(new GithubFlavoredMarkdownExtension());
+            $environment->addExtension(new DisplayMathExtension());
+            $converter = new MarkdownConverter($environment);
             return trim($converter->convert($md)->getContent(), "\n");
         } catch (UnexpectedEncodingException) {
-            // fix for incorrect utf8 encoding, just return md and hope it's html
-            // so at least the thing is displayed instead of triggering a fatal error
-            return $md;
+            // At least display invalid UTF-8 instead of returning unsanitized HTML.
+            return self::eLabHtmlspecialchars($md);
         }
     }
 
@@ -70,9 +87,17 @@ final class Tools
      */
     public static function formatBytes(int $bytes): string
     {
-        $sizes = array('B', 'KiB', 'MiB', 'GiB', 'TiB');
-        $factor = (int) floor((strlen((string) $bytes) - 1) / 3);
-        return sprintf('%.2f', $bytes / 1024 ** $factor) . ' ' . $sizes[$factor];
+        $value = (float) $bytes;
+        $unit = 'B';
+        // step by 1024 so the unit matches the divisor (KiB, MiB…)
+        foreach (array('KiB', 'MiB', 'GiB', 'TiB', 'PiB') as $nextUnit) {
+            if ($value < 1024.0) {
+                break;
+            }
+            $value /= 1024.0;
+            $unit = $nextUnit;
+        }
+        return sprintf('%.2f %s', $value, $unit);
     }
 
     /**
@@ -99,7 +124,7 @@ final class Tools
             return 'unknown';
         }
 
-        return $ext;
+        return strtolower($ext);
     }
 
     public static function getIdFilterSql(array $idArr): string
@@ -150,5 +175,21 @@ final class Tools
     public static function eLabHtmlspecialchars(mixed $string): string
     {
         return htmlspecialchars((string) $string, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8', false);
+    }
+
+    public static function isPublicBrandingBinaryRequest(Request $request): bool
+    {
+        if ($request->getMethod() !== Request::METHOD_GET) {
+            return false;
+        }
+
+        if ($request->query->getAlpha('format') !== 'binary') {
+            return false;
+        }
+
+        return preg_match(
+            '#/api/v2/instance/branding/[1-4]\?format=binary#',
+            $request->getRequestUri(),
+        ) === 1;
     }
 }

@@ -17,18 +17,17 @@ use Elabftw\Elabftw\PermissionsHelper;
 use Elabftw\Enums\EntityType;
 use Elabftw\Enums\Orderby;
 use Elabftw\Models\Experiments;
-use Elabftw\Models\ExperimentsStatus;
+use Elabftw\Models\FavTags;
 use Elabftw\Models\Items;
-use Elabftw\Models\ItemsStatus;
 use Elabftw\Models\ItemsTypes;
 use Elabftw\Models\Scheduler;
 use Elabftw\Models\Templates;
 use Elabftw\Models\UserRequestActions;
 use Elabftw\Params\DisplayParams;
 use Override;
-use Symfony\Component\HttpFoundation\InputBag;
 
 use function array_merge;
+use function _;
 
 /**
  * For dashboard.php
@@ -72,21 +71,23 @@ final class DashboardController extends AbstractHtmlController
             limit: self::SHOWN_NUMBER,
         );
         $PermissionsHelper = new PermissionsHelper();
-        $ExperimentsStatus = new ExperimentsStatus($this->app->Teams);
-        $ItemsStatus = new ItemsStatus($this->app->Teams);
         $UserRequestActions = new UserRequestActions($this->app->Users);
 
         $DisplayParamsTemplates = new DisplayParams($this->app->Users, EntityType::Templates);
         $DisplayParamsItemsTypes = new DisplayParams($this->app->Users, EntityType::ItemsTypes);
 
+        $FavTags = new FavTags($this->app->Users);
+        $favTagsArr = $FavTags->readAll();
+
         return array_merge(
             parent::getData(),
             array(
-                'bookingsArr' => $Scheduler->readAll(),
-                'itemsStatusArr' => $ItemsStatus->readAll(),
-                'experimentsArr' => $Experiments->readShow($DisplayParamsExp),
-                'experimentsStatusArr' => $ExperimentsStatus->readAll($ExperimentsStatus->getQueryParams(new InputBag(array('limit' => 9999)))),
-                'itemsArr' => $Items->readShow($DisplayParamsItems),
+                'bookingsArr' => $Scheduler->readAll(maskPending: false),
+                'itemsStatusArr' => $this->app->itemsStatusArr,
+                'experimentsArr' => $Experiments->readLatestForDashboard($DisplayParamsExp),
+                'experimentsStatusArr' => $this->app->experimentsStatusArr,
+                'favTagsArr' => $favTagsArr,
+                'itemsArr' => $Items->readLatestForDashboard($DisplayParamsItems),
                 'itemsTemplatesArr' => $ItemsTypes->readAllSimple($DisplayParamsItemsTypes),
                 'requestActionsArr' => $UserRequestActions->readAllFull(),
                 'templatesArr' => $Templates->readAllSimple($DisplayParamsTemplates),

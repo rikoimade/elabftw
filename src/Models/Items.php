@@ -13,7 +13,6 @@ declare(strict_types=1);
 namespace Elabftw\Models;
 
 use DateTimeImmutable;
-use Elabftw\Elabftw\Metadata;
 use Elabftw\Elabftw\Permissions;
 use Elabftw\Elabftw\Tools;
 use Elabftw\Enums\Action;
@@ -22,15 +21,29 @@ use Elabftw\Enums\BinaryValue;
 use Elabftw\Enums\BodyContentType;
 use Elabftw\Enums\EntityType;
 use Elabftw\Enums\FilterableColumn;
-use Elabftw\Factories\LinksFactory;
+use Elabftw\Enums\AccessType;
+use Elabftw\Enums\Scope;
+use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Models\Links\Items2ItemsLinks;
-use Elabftw\Params\ContentParams;
 use Elabftw\Params\DisplayParams;
+use Elabftw\Services\BookingApproval;
 use Elabftw\Services\Filter;
 use Elabftw\Traits\InsertTagsTrait;
 use PDO;
+use Symfony\Component\HttpFoundation\InputBag;
 use Symfony\Component\HttpFoundation\Request;
 use Override;
+use Throwable;
+
+use function _;
+use function json_decode;
+use function sort;
+use function array_map;
+use function array_values;
+use function is_array;
+use function is_numeric;
+use function is_string;
 
 /**
  * All about the database items
@@ -39,7 +52,70 @@ final class Items extends AbstractConcreteEntity
 {
     use InsertTagsTrait;
 
+    protected const string FORCE_TEMPLATE_KEY = 'force_res_tpl';
+
     public EntityType $entityType = EntityType::Items;
+
+    #[Override]
+    public function readOne(): array
+    {
+        $this->entityData = parent::readOne();
+        $this->decodeApprovers($this->entityData);
+        return $this->entityData;
+    }
+
+    #[Override]
+    public function readShow(QueryParamsInterface $displayParams, bool $extended = false, string $can = 'canread'): array
+    {
+        $items = parent::readShow($displayParams, $extended, $can);
+        // decodeApprovers() works by reference and returns void: it cannot be used as an array_map() callback
+        foreach ($items as &$item) {
+            $this->decodeApprovers($item);
+        }
+        unset($item);
+        return $items;
+    }
+
+    #[Override]
+    public function patch(Action $action, array $params): array
+    {
+        if ($action === Action::Update && isset($params['requires_booking_approval'])) {
+            $this->canOrExplode(AccessType::Write);
+            $this->ExclusiveEditMode->canPatchOrExplode($action);
+            $requiresApproval = is_numeric($params['requires_booking_approval'])
+                ? BinaryValue::tryFrom((int) $params['requires_booking_approval'])
+                : null;
+            if ($requiresApproval === null) {
+                throw new ImproperActionException('Invalid requires_booking_approval value.');
+            }
+            $approvers = $params['approvers'] ?? array();
+            if (!is_array($approvers)) {
+                throw new ImproperActionException('Invalid approvers value.');
+            }
+            $approvers = array_map(
+                static fn(mixed $userid): int => is_numeric($userid) && (int) $userid > 0
+                    ? (int) $userid
+                    : throw new ImproperActionException('Invalid approver id.'),
+                array_values($approvers),
+            );
+            unset($params['requires_booking_approval'], $params['approvers'], $params['action']);
+
+            // Save booking settings and approvers together or roll back both.
+            $this->Db->beginTransaction();
+            try {
+                new BookingApproval($this->Users)->updateSettings($this, $requiresApproval->toBoolean(), $approvers);
+                if ($params) {
+                    parent::patch($action, $params);
+                }
+                $this->Db->commit();
+            } catch (Throwable $e) {
+                $this->Db->rollBack();
+                throw $e;
+            }
+            return $this->readOne();
+        }
+        return parent::patch($action, $params);
+    }
 
     #[Override]
     public function create(
@@ -60,21 +136,26 @@ final class Items extends AbstractConcreteEntity
         BinaryValue $hideMainText = BinaryValue::False,
         int $rating = 0,
         BodyContentType $contentType = BodyContentType::Html,
+        ?EntityType $createdFromType = null,
+        ?int $createdFromId = null,
         // specific to Items
         string $canbook = self::EMPTY_CAN_JSON,
         BasePermissions $canbookBase = BasePermissions::Team,
+        BinaryValue $isBookable = BinaryValue::False,
     ): int {
         $title = Filter::title($title ?? _('Untitled'));
         $date ??= new DateTimeImmutable();
-        $body = Filter::body($body);
+        $body = $contentType === BodyContentType::Markdown
+            ? Filter::bodyMarkdown($body)
+            : Filter::body($body);
         if (empty($body)) {
             $body = null;
         }
         // figure out the custom id
         $customId ??= $this->getNextCustomId($category);
 
-        $sql = 'INSERT INTO items(team, title, date, status, body, userid, category, elabid, canread_base, canwrite_base, canbook_base, canread, canwrite, canread_is_immutable, canwrite_is_immutable, canbook, metadata, custom_id, content_type, rating, hide_main_text)
-            VALUES(:team, :title, :date, :status, :body, :userid, :category, :elabid, :canread_base, :canwrite_base, :canbook_base, :canread, :canwrite, :canread_is_immutable, :canwrite_is_immutable, :canbook, :metadata, :custom_id, :content_type, :rating, :hide_main_text)';
+        $sql = 'INSERT INTO items(team, title, date, status, body, userid, category, elabid, canread_base, canwrite_base, canbook_base, canread, canwrite, canread_is_immutable, canwrite_is_immutable, canbook, metadata, custom_id, content_type, rating, hide_main_text, created_from_type, created_from_id, is_bookable)
+            VALUES(:team, :title, :date, :status, :body, :userid, :category, :elabid, :canread_base, :canwrite_base, :canbook_base, :canread, :canwrite, :canread_is_immutable, :canwrite_is_immutable, :canbook, :metadata, :custom_id, :content_type, :rating, :hide_main_text, :created_from_type, :created_from_id, :is_bookable)';
         $req = $this->Db->prepare($sql);
         $req->bindParam(':team', $this->Users->team, PDO::PARAM_INT);
         $req->bindParam(':title', $title);
@@ -97,10 +178,14 @@ final class Items extends AbstractConcreteEntity
         $req->bindValue(':content_type', $contentType->value, PDO::PARAM_INT);
         $req->bindParam(':rating', $rating, PDO::PARAM_INT);
         $req->bindValue(':hide_main_text', $hideMainText->value, PDO::PARAM_INT);
+        $req->bindValue(':is_bookable', $isBookable->value, PDO::PARAM_INT);
+        $this->Db->bindNullableInt($req, ':created_from_type', $createdFromType?->toInt());
+        $this->Db->bindNullableInt($req, ':created_from_id', $createdFromId);
         $this->Db->execute($req);
         $newId = $this->Db->lastInsertId();
 
         $this->insertTags($tags, $newId);
+        $this->addCreationToChangelog($newId, $createdFromType, $createdFromId);
 
         return $newId;
     }
@@ -108,14 +193,17 @@ final class Items extends AbstractConcreteEntity
     /**
      * Get all items with is_bookable that we can read
      */
-    public function readBookable(): array
+    public function readBookable(?Scope $scope = null, ?InputBag $query = null): array
     {
-        $Request = Request::createFromGlobals();
-        $DisplayParams = new DisplayParams($this->Users, EntityType::Items, $Request->query);
+        $query ??= Request::createFromGlobals()->query;
+        if ($scope !== null) {
+            $query->set('scope', $scope->value);
+        }
+        $DisplayParams = new DisplayParams($this->Users, EntityType::Items, $query);
         // we only want the bookable type of items
         $DisplayParams->appendFilterSql(FilterableColumn::Bookable, 1);
         // filter on the canbook or canread depending on query param
-        if ($Request->query->has('canbook')) {
+        if ($query->has('canbook')) {
             return $this->readShow($DisplayParams, true, 'canbook');
         }
         return $this->readShow($DisplayParams, true);
@@ -124,8 +212,7 @@ final class Items extends AbstractConcreteEntity
     public function canBook(): bool
     {
         $Permissions = new Permissions($this->Users, $this->entityData);
-        $can = json_decode($this->entityData['canbook'], true, 512, JSON_THROW_ON_ERROR);
-        return $Permissions->getCan(BasePermissions::from($this->entityData['canbook_base']), $can);
+        return $Permissions->forEntity()->book;
     }
 
     public function canBookInPast(): bool
@@ -136,67 +223,55 @@ final class Items extends AbstractConcreteEntity
     #[Override]
     public function duplicate(bool $copyFiles = false, bool $linkToOriginal = false): int
     {
-        $this->canOrExplode('read');
+        $this->canOrExplode(AccessType::Read);
 
-        $title = $this->entityData['title'] . ' I';
-        // handle the blank_value_on_duplicate attribute on extra fields
-        $metadata = (new Metadata($this->entityData['metadata']))->blankExtraFieldsValueOnDuplicate();
-        $newId = $this->create(
-            title: $title,
-            body: $this->entityData['body'],
-            canreadBase: BasePermissions::from($this->entityData['canread_base']),
-            canwriteBase: BasePermissions::from($this->entityData['canwrite_base']),
-            canbookBase: BasePermissions::from($this->entityData['canbook_base']),
-            canread: $this->entityData['canread'],
-            canwrite: $this->entityData['canwrite'],
-            canbook: $this->entityData['canbook'],
-            category: $this->entityData['category'],
-            status: $this->entityData['status'],
-            metadata: $metadata,
-            hideMainText: BinaryValue::from($this->entityData['hide_main_text']),
-            contentType: BodyContentType::from($this->entityData['content_type']),
+        $newId = $this->copyEntityFrom(
+            sourceEntity: $this,
+            title: $this->entityData['title'] . ' I',
+            copyFiles: $copyFiles,
+            overrideCreateParams: array(
+                'canbook' => $this->entityData['canbook'],
+                'canbookBase' => BasePermissions::from($this->entityData['canbook_base']),
+                'isBookable' => BinaryValue::from($this->entityData['is_bookable']),
+            ),
         );
 
-        // add missing canbook
-        $fresh = new self($this->Users, $newId);
-        $fresh->update(new ContentParams('canbook', $this->entityData['canbook']));
-        /** @psalm-suppress PossiblyNullArgument */
-        $this->ExperimentsLinks->duplicate($this->id, $newId);
-        $this->ItemsLinks->duplicate($this->id, $newId);
-        $this->Steps->duplicate($this->id, $newId);
-        $this->Tags->copyTags($newId);
-        $CompoundsLinks = LinksFactory::getCompoundsLinks($this);
-        $CompoundsLinks->duplicate($this->id, $newId);
-        $ContainersLinks = LinksFactory::getContainersLinks($this);
-        $ContainersLinks->duplicate($this->id, $newId);
-        // also add a link to the original resource
         if ($linkToOriginal) {
+            $fresh = new self($this->Users, $newId);
             $ItemsLinks = new Items2ItemsLinks($fresh);
             $ItemsLinks->setId($this->id);
             $ItemsLinks->postAction(Action::Create, array());
-        }
-        if ($copyFiles) {
-            $this->Uploads->duplicate($fresh);
         }
 
         return $newId;
     }
 
-    // get users who booked current item in the 4 surrounding months
     #[Override]
-    public function getSurroundingBookers(): array
+    // get users who booked current item in the 4 surrounding months
+    protected function getSurroundingBookers(): array
     {
         // save a sql query if the resource is not bookable
         if (!$this->entityData['is_bookable']) {
             return array();
         }
-        // Note: this might reach users that had their account fully archived, but the problem will go away after 4 months.
-        $sql = 'SELECT DISTINCT email, CONCAT(firstname, " ", lastname) AS fullname
-            FROM team_events
-            INNER JOIN users ON users.userid = team_events.userid
-            WHERE team_events.item = :itemid
-              AND team_events.start BETWEEN DATE_SUB(NOW(), INTERVAL 4 MONTH) AND DATE_ADD(NOW(), INTERVAL 4 MONTH)
-              AND users.validated = 1';
+        // Note: here we select past and future bookers but skip the ones that are archived in all teams
+        $sql = 'SELECT DISTINCT
+                u.email,
+                CONCAT(u.firstname, " ", u.lastname) AS fullname
+            FROM team_events tev
+            JOIN users u
+              ON u.userid = tev.userid
+            LEFT JOIN (
+                SELECT users_id, MIN(is_archived) AS all_archived
+                FROM users2teams
+                GROUP BY users_id
+            ) ut
+              ON ut.users_id = u.userid
+            WHERE tev.item = :itemid
+              AND tev.start BETWEEN DATE_SUB(NOW(), INTERVAL 4 MONTH)
+                              AND DATE_ADD(NOW(), INTERVAL 4 MONTH)
+              AND u.validated = 1
+              AND COALESCE(ut.all_archived, 0) = 0';
         $req = $this->Db->prepare($sql);
         $req->bindValue(':itemid', $this->id, PDO::PARAM_INT);
         $this->Db->execute($req);
@@ -207,5 +282,14 @@ final class Items extends AbstractConcreteEntity
     protected function getCreatePermissionKey(): string
     {
         return 'users_canwrite_resources';
+    }
+
+    private function decodeApprovers(array &$item): void
+    {
+        if (!isset($item['approvers']) || !is_string($item['approvers'])) {
+            return;
+        }
+        $item['approvers'] = json_decode($item['approvers'], true, flags: JSON_THROW_ON_ERROR);
+        sort($item['approvers'], SORT_NUMERIC);
     }
 }

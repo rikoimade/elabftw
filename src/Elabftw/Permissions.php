@@ -15,9 +15,11 @@ namespace Elabftw\Elabftw;
 use Elabftw\Enums\BasePermissions;
 use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Models\Users\AuthenticatedUser;
-use Elabftw\Models\TeamGroups;
 use Elabftw\Models\Users\Users;
 use Elabftw\Services\TeamsHelper;
+
+use function json_decode;
+use function in_array;
 
 /**
  * Determine read and write access for a user and an entity
@@ -25,40 +27,50 @@ use Elabftw\Services\TeamsHelper;
  */
 final class Permissions
 {
-    private TeamGroups $TeamGroups;
+    private const int CAN_DEPTH = 3;
 
     private BasePermissions $canreadBase;
 
     private BasePermissions $canwriteBase;
 
+    // exists only for items
+    private ?BasePermissions $canbookBase = null;
+
     private array $canread;
 
     private array $canwrite;
 
+    private array $canbook;
+
     public function __construct(private Users $Users, private array $item)
     {
-        $this->TeamGroups = new TeamGroups($this->Users);
         $this->canreadBase = BasePermissions::from($item['canread_base']);
         $this->canwriteBase = BasePermissions::from($item['canwrite_base']);
-        $this->canread = json_decode($item['canread'], true, 512, JSON_THROW_ON_ERROR);
-        $this->canwrite = json_decode($item['canwrite'], true, 512, JSON_THROW_ON_ERROR);
+        $this->canbookBase = isset($item['canbook_base']) ? BasePermissions::from($item['canbook_base']) : null;
+        $this->canread = json_decode($item['canread'], true, self::CAN_DEPTH, JSON_THROW_ON_ERROR);
+        $this->canwrite = json_decode($item['canwrite'], true, self::CAN_DEPTH, JSON_THROW_ON_ERROR);
+        $this->canbook = isset($item['canbook']) ? json_decode($item['canbook'], true, self::CAN_DEPTH, JSON_THROW_ON_ERROR) : array();
     }
 
     /**
      * Get permissions for an entity
      */
-    public function forEntity(): array
+    public function forEntity(): AccessPermissions
     {
-        // if we have write access, then we have read access for sure
-        if ($this->getWrite()) {
-            return array('read' => true, 'write' => true);
-        }
-
-        return array('read' => $this->getCan($this->canreadBase, $this->canread), 'write' => false);
+        return new AccessPermissions(
+            read: $this->getCan($this->canreadBase, $this->canread),
+            write: $this->getWrite(),
+            book: $this->getBook(),
+        );
     }
 
     public function getCan(BasePermissions $base, array $can): bool
     {
+        // checked before the public base: a restricted user must not see public entries either
+        if ($this->Users->isRestricted()) {
+            return $this->getCanRestricted($can);
+        }
+
         // if base permission is public, we can
         if ($base === BasePermissions::Full) {
             return true;
@@ -67,6 +79,12 @@ final class Permissions
         // starting from here, if we are anon we can't possibly have access
         if ($this->Users instanceof AnonymousUser) {
             return false;
+        }
+
+        // if we own the entity, we have access on it for sure
+        // checked before the rules that need a query: all the rules below only grant access
+        if ($this->item['userid'] === $this->Users->userData['userid']) {
+            return true;
         }
 
         if ($base === BasePermissions::Organization && $this->Users instanceof AuthenticatedUser) {
@@ -90,8 +108,9 @@ final class Permissions
         }
 
         // check for teams
+        // only active memberships count: an archived team must no longer grant access, nor a team where the user is restricted
         if (!empty($can['teams'])) {
-            $teamsOfUser = array_column($this->Users->userData['teams'], 'id');
+            $teamsOfUser = $this->Users->getTeamIdsForSharing();
             foreach ($can['teams'] as $team) {
                 if (in_array($team, $teamsOfUser, true)) {
                     return true;
@@ -101,8 +120,9 @@ final class Permissions
 
         // check for teamgroups
         if (!empty($can['teamgroups'])) {
+            $teamgroupsOfUser = $this->Users->getTeamGroupIds();
             foreach ($can['teamgroups'] as $teamgroup) {
-                if ($this->TeamGroups->isInTeamGroup($this->Users->userData['userid'], (int) $teamgroup)) {
+                if (in_array((int) $teamgroup, $teamgroupsOfUser, true)) {
                     return true;
                 }
             }
@@ -113,9 +133,28 @@ final class Permissions
             return true;
         }
 
-        // if we own the entity, we have access on it for sure
+        return false;
+    }
+
+    /**
+     * A restricted user (e.g. a student) cannot rely on the base permission or on team-wide sharing:
+     * only ownership or an explicit sharing with them, directly or through a teamgroup, grants access
+     */
+    private function getCanRestricted(array $can): bool
+    {
         if ($this->item['userid'] === $this->Users->userData['userid']) {
             return true;
+        }
+
+        if (in_array($this->Users->userData['userid'], $can['users'] ?? array(), true)) {
+            return true;
+        }
+
+        $teamgroupsOfUser = $this->Users->getTeamGroupIds();
+        foreach ($can['teamgroups'] ?? array() as $teamgroup) {
+            if (in_array((int) $teamgroup, $teamgroupsOfUser, true)) {
+                return true;
+            }
         }
 
         return false;
@@ -127,10 +166,22 @@ final class Permissions
     private function getWrite(): bool
     {
         // locked entity cannot be written to
-        // only the locker can unlock an entity
-        if (($this->item['locked'] ?? false) && ($this->item['lockedby'] !== $this->Users->userData['userid']) && !$this->Users->isAdmin) {
+        // only the locker or an Admin of the entity team can unlock an entity
+        if (($this->item['locked'] ?? false) && ($this->item['lockedby'] !== $this->Users->userData['userid']) && !$this->Users->isAdminOfTeam($this->item['team'])) {
             return false;
         }
         return $this->getCan($this->canwriteBase, $this->canwrite);
+    }
+
+    // Get the booking permission for an item
+    private function getBook(): bool
+    {
+        if ($this->canbookBase === null) {
+            return false;
+        }
+        if (isset($this->item['is_bookable']) && $this->item['is_bookable'] !== 1) {
+            return false;
+        }
+        return $this->getCan($this->canbookBase, $this->canbook);
     }
 }

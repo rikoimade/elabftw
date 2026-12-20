@@ -12,16 +12,20 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
+use Elabftw\Enums\EntityType;
 use Elabftw\Enums\Storage;
-use Elabftw\Exceptions\AppException;
 use Elabftw\Make\Exports;
 use Elabftw\Models\ExperimentsCategories;
+use Elabftw\Enums\Orderby;
+use Elabftw\Models\ItemsTypes;
+use Elabftw\Params\DisplayParams;
 use Elabftw\Models\TeamGroups;
-use Elabftw\Models\UserUploads;
 use Elabftw\Services\UsersHelper;
 use Exception;
-use Symfony\Component\HttpFoundation\InputBag;
 use Symfony\Component\HttpFoundation\Response;
+
+use function _;
+use function ini_get;
 
 /**
  * Display profile of current user
@@ -34,7 +38,7 @@ try {
     $Response->prepare($App->Request);
     $UsersHelper = new UsersHelper($App->Users->userData['userid']);
     // get total number of experiments
-    $count = $UsersHelper->countExperiments();
+    $count = $UsersHelper->countEntity(EntityType::Experiments);
 
     // generate stats for the pie chart with experiments status
     $UserStats = new UserStats($App->Users, $count);
@@ -50,29 +54,34 @@ try {
     // get the exported files
     $Export = new Exports($App::getDefaultLogger(), $App->Users, Storage::EXPORTS->getStorage());
 
-    $UserUploads = new UserUploads($App->Users);
     $PermissionsHelper = new PermissionsHelper();
 
-    $queryParams = $UserUploads->getQueryParams(new InputBag($App->Request->query->all()));
+    $ItemsTypes = new ItemsTypes($App->Users);
+    $DisplayParamsItemsTypes = new DisplayParams(
+        $App->Users,
+        EntityType::ItemsTypes,
+        orderby: Orderby::Lastchange,
+    );
+
     $template = 'profile.html';
     $renderArr = array(
-        'attachedFiles' => $UserUploads->readAll($queryParams),
         'count' => $count,
         'exportedFiles' => $Export->readAll(),
         'experimentsCategoryArr' => $ExperimentsCategories->readAll(),
+        'itemsTemplatesArr' => $ItemsTypes->readAllSimple($DisplayParamsItemsTypes),
         'maxUploadSizeRaw' => ini_get('post_max_size'),
         'pageTitle' => _('Profile'),
         'pieData' => $UserStats->getPieData(),
         'pieDataCss' => $UserStats->getFormattedPieData(),
         'teamGroupsArr' => $teamGroupsArr,
         'teamsArr' => $teams,
-        'uploadsTotal' => $UserUploads->countAll($queryParams),
         'usersArr' => $App->Users->readAllActiveFromTeam(),
+        // for the permissions modal of the import
+        'visibleTeamsArr' => $App->Teams->readAllVisible(),
+        'allTeamgroupsArr' => $TeamGroups->readAllEverything(),
         'visibilityArr' => $PermissionsHelper->getAssociativeArray(),
     );
     $Response->setContent($App->render($template, $renderArr));
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

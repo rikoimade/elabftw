@@ -14,6 +14,8 @@ namespace Elabftw\Models\Users;
 
 use Elabftw\Enums\Language;
 use Elabftw\Enums\Scope;
+use Elabftw\Interfaces\QueryParamsInterface;
+use Override;
 
 /**
  * An anonymous user is "logged in" in a team and has default settings
@@ -21,10 +23,22 @@ use Elabftw\Enums\Scope;
  */
 final class AnonymousUser extends Users
 {
-    public function __construct(public ?int $team, private Language $lang)
+    public function __construct(public ?int $team, private Language $lang = Language::EnglishGB)
     {
         parent::__construct(null, $team);
         $this->fillUserData();
+    }
+
+    #[Override]
+    public function readAll(?QueryParamsInterface $queryParams = null): array
+    {
+        return array();
+    }
+
+    #[Override]
+    public function readOne(): array
+    {
+        return $this->userData;
     }
 
     private function fillUserData(): void
@@ -33,6 +47,8 @@ final class AnonymousUser extends Users
         $this->userData['limit_nb'] = 15;
         $this->userData['display_mode'] = 'it';
         $this->userData['theme_variant'] = 0;
+        $this->userData['primary_bg'] = null;
+        $this->userData['primary_fg'] = null;
         $this->userData['orderby'] = 'lastchange';
         $this->userData['sort'] = 'desc';
         $this->userData['disable_shortcuts'] = 1;
@@ -40,7 +56,6 @@ final class AnonymousUser extends Users
         $this->userData['scope_items'] = Scope::Team->value;
         $this->userData['scope_events'] = Scope::Everything->value;
         $this->userData['scope_experiments_templates'] = Scope::Team->value;
-        $this->userData['scope_teamgroups'] = Scope::Team->value;
         $this->userData['fullname'] = 'Anon Ymous';
         $this->userData['is_sysadmin'] = 0;
         $this->userData['lang'] = $this->lang->value;
@@ -54,7 +69,6 @@ final class AnonymousUser extends Users
         // U+2609 Sun character does the job
         $this->userData['initials'] = '☉';
         $this->userData['show_weekends'] = 0;
-        $this->userData['enforce_exclusive_edit_mode'] = 0;
         $this->userData['scheduler_layout'] = 0;
         $this->userData['validated'] = 1;
         $this->userData['can_manage_users2teams'] = 0;

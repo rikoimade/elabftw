@@ -18,9 +18,14 @@ use Elabftw\Enums\Action;
 use Elabftw\Enums\BasePermissions;
 use Elabftw\Enums\EntityType;
 use Elabftw\Enums\Storage;
+use Elabftw\Exceptions\ForbiddenException;
+use Elabftw\Exceptions\UnprocessableContentException;
+use Elabftw\Services\TeamsHelper;
 use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Factories\CompoundsFactory;
 use Elabftw\Interfaces\ImportInterface;
 use Elabftw\Interfaces\QueryParamsInterface;
+use Elabftw\Models\AbstractEntity;
 use Elabftw\Models\AbstractRest;
 use Elabftw\Models\AuditLogs;
 use Elabftw\Models\Users\Users;
@@ -28,14 +33,16 @@ use Override;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 
+use function _;
+use function implode;
+use function sprintf;
+
 /**
  * Handle import request
  */
 final class Handler extends AbstractRest
 {
     private const array ALLOWED_EXTENSIONS = array('.eln', '.csv');
-
-    private const int AUDIT_THRESHOLD = 12;
 
     public function __construct(private Users $requester, private LoggerInterface $logger) {}
 
@@ -56,10 +63,7 @@ final class Handler extends AbstractRest
         $Importer = $this->getImporter($reqBody);
         $Importer->import();
         $inserted = $Importer->getInserted();
-        if ($inserted > self::AUDIT_THRESHOLD) {
-            /** @psalm-suppress RedundantCast had an error during eln import where userid was a string for some reason... */
-            AuditLogs::create(new AuditEventImport((int) ($this->requester->userid ?? 0), $inserted));
-        }
+        AuditLogs::create(new AuditEventImport($this->requester->getUserid(), $Importer->getTargetUserid(), $inserted));
         return $inserted;
     }
 
@@ -71,37 +75,62 @@ final class Handler extends AbstractRest
 
     private function getImporter(array $reqBody): ImportInterface
     {
-        // if we come from api, the controller will
-        // use getInt to get owner, if it's unset it will be 0 and not null
-        // but if we call postAction from php code (like in tests) it can be null
-        $reqBody['owner'] ??= $this->requester->userid;
-        $owner = ($reqBody['owner'] === 0 ? $this->requester->userid : $reqBody['owner']) ?? throw new ImproperActionException('Could not find owner!');
-        if ($owner !== $this->requester->userid && $this->requester->isAdminOf($owner)) {
-            $this->requester = new Users($owner, $this->requester->team);
+        $requesterId = $this->requester->getUserid();
+        $destinationTeam = $this->requester->getTeam();
+        // The API sends owner=0 when omitted, while direct PHP calls may not provide
+        // the key at all.
+        $targetUserid = (int) ($reqBody['owner'] ?? 0);
+        // fallback to requester userid if no specific owner is requested.
+        if ($targetUserid === 0) {
+            $targetUserid = $requesterId;
         }
-        $canreadBase = BasePermissions::tryFrom((int) ($reqBody['canread_base'] ?? BasePermissions::Team->value)) ?? BasePermissions::Team;
-        $canwriteBase = BasePermissions::tryFrom((int) ($reqBody['canwrite_base'] ?? BasePermissions::User->value)) ?? BasePermissions::User;
+        $targetUser = new Users($targetUserid, $destinationTeam, $this->requester);
+
+        $TeamsHelper = new TeamsHelper($destinationTeam);
+        // add additional checks if user imports as another user
+        if ($targetUserid !== $requesterId) {
+            // check if admin in that team. Only admin in destination team can select another owner
+            if (!$TeamsHelper->isAdminInTeam($requesterId)) {
+                throw new ForbiddenException('Only an administrator in the destination team may select another owner.');
+            }
+            if (!$TeamsHelper->isUserInTeam($targetUserid)) {
+                throw new UnprocessableContentException('The selected owner must belong to the destination team.');
+            }
+        }
+        // not sent when the permissions of the .eln are kept
+        $canreadBase = BasePermissions::tryFrom((int) ($reqBody['canread_base'] ?? 0));
+        $canwriteBase = BasePermissions::tryFrom((int) ($reqBody['canwrite_base'] ?? 0));
+        $canbookBase = BasePermissions::tryFrom((int) ($reqBody['canbook_base'] ?? 0));
         switch ($reqBody['file']->getClientOriginalExtension()) {
             case 'eln':
                 return new Eln(
                     $this->requester,
+                    $targetUser,
                     $reqBody['file'],
-                    Storage::CACHE->getStorage()->getFs(),
+                    Storage::EXPORTS->getStorage()->getFs(),
                     $this->logger,
-                    EntityType::tryFrom((string) $reqBody['entity_type']), // can be null
-                    category: (int) $reqBody['category'],
+                    CompoundsFactory::getCompounds($this->requester),
+                    EntityType::tryFrom((string) ($reqBody['entity_type'] ?? '')),
+                    category: (int) ($reqBody['category'] ?? 0),
                     canreadBase: $canreadBase,
                     canwriteBase: $canwriteBase,
+                    canbookBase: $canbookBase,
+                    canread: (string) ($reqBody['canread'] ?? AbstractEntity::EMPTY_CAN_JSON),
+                    canwrite: (string) ($reqBody['canwrite'] ?? AbstractEntity::EMPTY_CAN_JSON),
+                    canbook: (string) ($reqBody['canbook'] ?? AbstractEntity::EMPTY_CAN_JSON),
                 );
             case 'csv':
+                $csvTemplate = empty($reqBody['template']) ? null : (int) $reqBody['template'];
                 return new Csv(
                     $this->requester,
+                    $targetUser,
                     $reqBody['file'],
                     logger: $this->logger,
-                    entityType: EntityType::tryFrom((string) $reqBody['entity_type']) ?? EntityType::Items,
-                    category: (int) $reqBody['category'],
-                    canreadBase: $canreadBase,
-                    canwriteBase: $canwriteBase,
+                    entityType: EntityType::tryFrom((string) ($reqBody['entity_type'] ?? '')) ?? EntityType::Items,
+                    category: (int) ($reqBody['category'] ?? 0),
+                    canreadBase: $canreadBase ?? BasePermissions::Team,
+                    canwriteBase: $canwriteBase ?? BasePermissions::User,
+                    template: $csvTemplate,
                 );
             default:
                 throw new ImproperActionException(sprintf(

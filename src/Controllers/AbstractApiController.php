@@ -13,10 +13,16 @@ declare(strict_types=1);
 namespace Elabftw\Controllers;
 
 use Elabftw\Enums\ApiEndpoint;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Exceptions\InvalidEndpointException;
+use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Services\Check;
 use Symfony\Component\HttpFoundation\Request;
+
+use function explode;
+use function rtrim;
+use function trim;
 
 /**
  * For API requests
@@ -37,12 +43,14 @@ abstract class AbstractApiController extends AbstractController
 
     protected function parseReq(): array
     {
+        if ($this->requester instanceof AnonymousUser && $this->Request->getMethod() !== Request::METHOD_GET) {
+            throw new ForbiddenException();
+        }
+
         if ($this->canWrite === false && $this->Request->getMethod() !== Request::METHOD_GET) {
             throw new ImproperActionException('You are using a read-only key to execute a write action.');
         }
         /**
-         * Nginx rewrite config (https://github.com/elabftw/elabimg/blob/4c9b4c2565323f1aa065d8ce5c87eb3e821895b4/src/nginx/common.conf#L74)
-         * will put the request in 'req' query
          * example for /api/v2/experiments/42/uploads/4:
          *   array(7) {
          *   [0]=>
@@ -61,7 +69,7 @@ abstract class AbstractApiController extends AbstractController
          *   string(1) "4"
          *   }
          */
-        $req = explode('/', rtrim($this->Request->query->getString('req'), '/'));
+        $req = explode('/', rtrim($this->Request->getPathInfo(), '/'));
 
         // now parse the query string (part after ?)
         if ($this->Request->query->has('limit')) {

@@ -17,6 +17,9 @@ use Elabftw\Models\Experiments;
 use Elabftw\Models\Templates;
 use Override;
 
+use function _;
+use function ngettext;
+
 /**
  * For experiments.php
  */
@@ -27,7 +30,7 @@ final class ExperimentsController extends AbstractEntityController
         parent::__construct($app, $entity);
 
         $this->categoryArr = $app->experimentsCategoryArr;
-        $this->statusArr = $this->experimentsStatusArr;
+        $this->statusArr = $app->experimentsStatusArr;
     }
 
     #[Override]

@@ -2,7 +2,6 @@ parameters:
   level: 7
   treatPhpDocTypesAsCertain: false
   ignoreErrors:
-    - identifier: argument.named
     - message: '#Call to method PHPUnit\\Framework\\Assert::.* with .* will always evaluate to true#'
     - message: '#Call to function is_array\(\) with array will always evaluate to true#'
     - message: '#Variable \$App might not be defined.*#'
@@ -11,10 +10,15 @@ parameters:
       path: %currentWorkingDirectory%/web
     - message: '#.*type has no value type specified.*#'
     - message: '#.*with no value type specified in iterable type array.*#'
+    # the bundled phpstorm-stubs predate the $dict parameter of php-ext-zstd functions
+    - message: '#^Function zstd_(un)?compress invoked with [23] parameters#'
+      path: %currentWorkingDirectory%/src/Services/BodyRevisionsStore.php
   excludePaths:
     - %currentWorkingDirectory%/src/Services/AdvancedSearchQuery/Grammar/Parser.php
 
   paths:
+    - %currentWorkingDirectory%/bin/console
+    - %currentWorkingDirectory%/bin/init
     - %currentWorkingDirectory%/src
     - %currentWorkingDirectory%/web
     - %currentWorkingDirectory%/tests/unit

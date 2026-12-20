@@ -12,8 +12,7 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use Elabftw\Enums\Action;
-use Elabftw\Enums\AuthType;
-use Elabftw\Exceptions\AppException;
+use Elabftw\Enums\AuthMethod;
 use Elabftw\Exceptions\DemoModeException;
 use Elabftw\Params\UserParams;
 use Elabftw\Services\MfaHelper;
@@ -21,6 +20,7 @@ use Exception;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 
 use function dirname;
+use function _;
 
 /**
  * Deal with requests sent from the user control panel
@@ -36,7 +36,7 @@ try {
     // TAB 2 : ACCOUNT
     // CHANGE PASSWORD (only for local accounts)
     if (!empty($App->Request->request->getString('current_password'))
-        && $App->Users->userData['auth_service'] === AuthType::Local->asService()
+        && $App->Users->userData['auth_service'] === AuthMethod::Local->value
     ) {
         // for locally auth users, verify local password was provided
         $App->Users->checkCurrentPasswordOrExplode($App->Request->request->getString('current_password'));
@@ -61,8 +61,6 @@ try {
             $App->Session->getFlashBag()->add('ko', _('Invalid authentication code.'));
         }
     }
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

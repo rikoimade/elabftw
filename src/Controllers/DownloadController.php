@@ -12,21 +12,39 @@ declare(strict_types=1);
 
 namespace Elabftw\Controllers;
 
+use Elabftw\Auth\UploadDownloadValidator;
+use Elabftw\Enums\Storage;
+use Elabftw\Exceptions\ForbiddenException;
+use Elabftw\Exceptions\ResourceNotFoundException;
 use Elabftw\Interfaces\ControllerInterface;
+use Elabftw\Models\Users\Users;
 use Elabftw\Services\Filter;
 use League\Flysystem\Filesystem;
 use League\Flysystem\UnableToReadFile;
 use League\Flysystem\UnableToRetrieveMetadata;
 use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Override;
 
 use function basename;
 use function fopen;
+use function fread;
+use function fseek;
 use function in_array;
+use function str_starts_with;
 use function stream_copy_to_stream;
+use function strlen;
 use function mb_substr;
+use function dirname;
+use function ob_end_clean;
+use function ob_get_level;
+use function strtolower;
+use function max;
+use function min;
+use function preg_match;
+use function sprintf;
 
 /**
  * To download uploaded files
@@ -43,8 +61,14 @@ final class DownloadController implements ControllerInterface
 
     private string $longName;
 
-    public function __construct(private Filesystem $fs, string $longName, ?string $realName = null, private bool $forceDownload = false)
-    {
+    public function __construct(
+        private Filesystem $fs,
+        string $longName,
+        private Users $requester,
+        private Storage $storage,
+        ?string $realName = null,
+        private bool $forceDownload = false,
+    ) {
         // Remove any path info to avoid hacking by adding relative path, etc.
         $this->longName = Filter::forFilesystem(basename($longName));
         // get the first two letters to get the folder
@@ -66,20 +90,65 @@ final class DownloadController implements ControllerInterface
     }
 
     #[Override]
-    public function getResponse(): Response
+    public function getResponse(?Request $request = null): Response
     {
         // this will disable output buffering and prevent issues when downloading big files
         if (ob_get_level()) {
             ob_end_clean();
         }
+
+        // Check before cache validators, Range handling, or any filesystem access.
+        try {
+            // Exports have no uploads row: Exports::readOne() already restricts them to their requester.
+            if ($this->storage !== Storage::EXPORTS) {
+                new UploadDownloadValidator()->validate(
+                    $this->requester,
+                    $this->longName,
+                    $this->storage,
+                    $request?->query->getString('access_key') ?? '',
+                );
+            }
+        } catch (ForbiddenException | ResourceNotFoundException $e) {
+            return new Response('', $e->getHttpCode(), array('Cache-Control' => 'private, no-store'));
+        }
+
+        $filePath = $this->getFilePath();
+        $Response = new StreamedResponse();
+        $Response->headers->set('Cache-Control', 'private, no-cache');
+        // getFilePath() checks the sharded path; also check its legacy fallback.
+        if ($filePath !== $this->longName || $this->fs->fileExists($filePath)) {
+            // Files are immutable and long names are unique, so no hashing is needed.
+            $Response->setEtag($this->longName);
+        }
+
+        // Validate before opening the stream or evaluating a Range request.
+        if ($request !== null && $Response->isNotModified($request)) {
+            return $Response;
+        }
+
+        $mime = $this->getMimeType($filePath);
+
+        // Handle Range requests for video files to enable seeking
+        if ($request !== null && str_starts_with($mime, 'video/')) {
+            try {
+                $fileSize = $this->fs->fileSize($filePath);
+            } catch (UnableToRetrieveMetadata) {
+                $fileSize = 0;
+            }
+
+            if ($fileSize > 0) {
+                return $this->buildRangeResponse($request, $filePath, $mime, $fileSize, $Response);
+            }
+        }
+
         // we stream the response to the client
-        $Response = new StreamedResponse(function () {
+        $Response->setCallback(function () use ($filePath) {
             $outputStream = fopen('php://output', 'wb');
             if ($outputStream === false) {
                 return;
             }
             try {
-                $fileStream = $this->fs->readStream($this->getFilePath());
+                $fileStream = $this->fs->readStream($filePath);
             } catch (UnableToReadFile) {
                 // display a thumbnail if the real thumbnail cannot be found
                 $fileStream = fopen(dirname(__DIR__, 2) . '/web/assets/images/fallback-thumb.png', 'rb');
@@ -90,7 +159,6 @@ final class DownloadController implements ControllerInterface
             stream_copy_to_stream($fileStream, $outputStream);
         });
         // set the correct Content-Type header based on mime type
-        $mime = $this->getMimeType();
         $Response->headers->set('Content-Type', $mime);
 
         // force the download of everything (regardless of the forceDownload parameter)
@@ -125,6 +193,114 @@ final class DownloadController implements ControllerInterface
     }
 
     /**
+     * Build a response that supports HTTP Range requests for video seeking.
+     */
+    private function buildRangeResponse(Request $request, string $filePath, string $mime, int $fileSize, StreamedResponse $response): Response
+    {
+        $result = $this->resolveRange($request, $fileSize, $response);
+        if ($result instanceof Response) {
+            return $result;
+        }
+
+        [$start, $end, $statusCode] = $result;
+        $length = $end - $start + 1;
+
+        $response->setStatusCode($statusCode);
+        $response->setCallback(fn() => $this->streamRange($filePath, $start, $length));
+        $this->setRangeHeaders($response, $mime, $length, $statusCode, $start, $end, $fileSize);
+
+        return $response;
+    }
+
+    private function setRangeHeaders(StreamedResponse $response, string $mime, int $length, int $statusCode, int $start, int $end, int $fileSize): void
+    {
+        $response->headers->set('Content-Type', $mime);
+        $response->headers->set('Content-Length', (string) $length);
+        $response->headers->set('Accept-Ranges', 'bytes');
+
+        if ($statusCode === Response::HTTP_PARTIAL_CONTENT) {
+            $response->headers->set('Content-Range', sprintf('bytes %d-%d/%d', $start, $end, $fileSize));
+        }
+
+        // Preserve existing disposition logic: forceDownload and MIME-based decisions
+        $disposition = $this->forceDownload ? HeaderUtils::DISPOSITION_ATTACHMENT : HeaderUtils::DISPOSITION_INLINE;
+
+        $response->headers->set('Content-Disposition', HeaderUtils::makeDisposition(
+            $disposition,
+            $this->realName,
+            $this->realNameFallback,
+        ));
+    }
+
+    private function resolveRange(Request $request, int $fileSize, Response $response): array|Response
+    {
+        $start = 0;
+        $end = $fileSize - 1;
+        $statusCode = Response::HTTP_OK;
+
+        // A mismatching If-Range validator requires the whole file.
+        $ifRange = $request->headers->get('If-Range');
+        if ($ifRange !== null && $ifRange !== $response->getEtag()) {
+            return array($start, $end, $statusCode);
+        }
+
+        $rangeHeader = $request->headers->get('Range');
+        if ($rangeHeader !== null && preg_match('/bytes=(\d*)-(\d*)/', $rangeHeader, $matches)) {
+            if ($matches[1] === '' && $matches[2] !== '') {
+                // suffix-byte-range: bytes=-N means the last N bytes (RFC 7233)
+                $start = max(0, $fileSize - (int) $matches[2]);
+            } else {
+                $start = $matches[1] !== '' ? (int) $matches[1] : 0;
+                $end = $matches[2] !== '' ? (int) $matches[2] : $fileSize - 1;
+            }
+
+            if ($end >= $fileSize) {
+                $end = $fileSize - 1;
+            }
+
+            if ($start > $end || $start >= $fileSize) {
+                $response = new Response('', Response::HTTP_REQUESTED_RANGE_NOT_SATISFIABLE);
+                $response->headers->set('Content-Range', sprintf('bytes */%d', $fileSize));
+                return $response;
+            }
+
+            $statusCode = Response::HTTP_PARTIAL_CONTENT;
+        }
+
+        return array($start, $end, $statusCode);
+    }
+
+    private function streamRange(string $filePath, int $start, int $length): void
+    {
+        $outputStream = fopen('php://output', 'wb');
+        if ($outputStream === false) {
+            return;
+        }
+
+        try {
+            $fileStream = $this->fs->readStream($filePath);
+        } catch (UnableToReadFile) {
+            return;
+        }
+        if ($start > 0) {
+            // Use fseek if the stream supports it, otherwise read and discard bytes.
+            // S3 streams (s3:// wrapper) may not support fseek.
+            if (fseek($fileStream, $start) !== 0) {
+                $remaining = $start;
+                while ($remaining > 0) {
+                    $chunk = fread($fileStream, min(8192, $remaining));
+                    if ($chunk === false || $chunk === '') {
+                        return;
+                    }
+                    $remaining -= strlen($chunk);
+                }
+            }
+        }
+
+        stream_copy_to_stream($fileStream, $outputStream, $length);
+    }
+
+    /**
      * Return the MIME type, but replace the type of user-uploaded
      * JavaScript that is served from the eLabFTW system.
      *
@@ -133,10 +309,10 @@ final class DownloadController implements ControllerInterface
      * https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options
      *
      **/
-    private function getMimeType(): string
+    private function getMimeType(string $filePath): string
     {
         try {
-            $mimeType = $this->fs->mimeType($this->getFilePath());
+            $mimeType = $this->fs->mimeType($filePath);
             if ($this->isJavaScriptMimeType($mimeType)) {
                 return 'application/octet-stream';
             }

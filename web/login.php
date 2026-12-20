@@ -12,14 +12,21 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
-use Elabftw\Exceptions\AppException;
+use Elabftw\Auth\SelectableTeamsProvider;
+use Elabftw\Auth\TosAcceptancePolicy;
+use Elabftw\Enums\AuthMethod;
 use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Exceptions\UnauthorizedException;
 use Elabftw\Models\Idps;
 use Elabftw\Models\Users\Users;
 use Elabftw\Services\MfaHelper;
 use Exception;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
+
+use function _;
+use function setcookie;
+use function time;
 
 /**
  * Login page
@@ -56,6 +63,7 @@ try {
             $MfaHelper = new MfaHelper();
             $mfaQRCodeImageDataUri = $MfaHelper->getQRCodeImageAsDataUri($halfLoggedInUser->userData['email']);
             $mfaNewSecret = $MfaHelper->secret;
+            $App->Session->set('mfa_secret', $mfaNewSecret);
         }
 
         $Response->setContent($App->render('mfa.html', array(
@@ -69,11 +77,50 @@ try {
         exit;
     }
 
+    // the user is authenticated but must accept the terms of service before being logged in
+    if ($App->Session->has('tos_acceptance_required')) {
+        $tosPolicy = new TosAcceptancePolicy(
+            $App->Config->configArr['tos_acceptance_required'] === '1',
+            $App->Config->configArr['terms_of_service'],
+        );
+        $Response->setContent($App->render('tos-acceptance.html', array(
+            'hideTitle' => true,
+            'pageTitle' => $App->Config->configArr['terms_of_service_name'],
+            'tosHash' => $tosPolicy->getTermsHash(),
+        )));
+        $Response->send();
+        exit;
+    }
+
     if ($App->Request->query->get('switch_team') === '1') {
+        if (
+            !$App->Session->has('is_auth')
+            || $App->Session->has('is_anon')
+        ) {
+            throw new UnauthorizedException();
+        }
+
+        $cookieOptions = array(
+            'expires' => time() - 3600,
+            'path' => '/',
+            'domain' => '',
+            'secure' => true,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        );
+        setcookie('token_team', '', $cookieOptions);
+
         $loggedInUser = new Users($App->Session->get('userid'));
+
+        $authService = $loggedInUser->userData['auth_service'] ?? throw new UnauthorizedException();
+        $authMethod = AuthMethod::tryFrom($authService) ?? throw new UnauthorizedException();
+
+        $teams = new SelectableTeamsProvider()->getForUser($loggedInUser->getUserid());
+
         $App->Session->set('team_selection_required', true);
-        $App->Session->set('team_selection', $loggedInUser->userData['teams']);
-        $App->Session->set('auth_userid', $loggedInUser->userData['userid']);
+        $App->Session->set('team_selection', $teams->all());
+        $App->Session->set('auth_userid', $loggedInUser->getUserid());
+        $App->Session->set('auth_method', $authMethod->value);
         $App->Session->remove('is_auth');
     }
 
@@ -112,8 +159,6 @@ try {
         'hideTitle' => true,
     );
     $Response->setContent($App->render($template, $renderArr));
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

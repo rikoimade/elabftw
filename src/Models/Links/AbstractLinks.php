@@ -17,12 +17,17 @@ use Elabftw\Elabftw\Tools;
 use Elabftw\Enums\Action;
 use Elabftw\Enums\EntityType;
 use Elabftw\Enums\Metadata as MetadataEnum;
+use Elabftw\Enums\AccessType;
 use Elabftw\Enums\State;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Exceptions\ResourceNotFoundException;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Models\AbstractEntity;
 use Elabftw\Models\AbstractRest;
 use Elabftw\Models\Changelog;
+use Elabftw\Models\ItemsTypes;
+use Elabftw\Models\Templates;
 use Elabftw\Params\ContentParams;
 use Elabftw\Traits\SetIdTrait;
 use Override;
@@ -30,6 +35,9 @@ use PDO;
 
 use function intval;
 use function json_encode;
+use function _;
+use function array_all;
+use function sprintf;
 
 /**
  * All about Links
@@ -61,16 +69,23 @@ abstract class AbstractLinks extends AbstractRest
     // Get related entities
     public function readRelated(): array
     {
+        // Templates may contain outgoing links, but regular entities cannot link
+        // to templates. Therefore, templates cannot have incoming links.
+        if ($this->Entity instanceof Templates || $this->Entity instanceof ItemsTypes) {
+            return array();
+        }
+
         return $this->prepareBindExecuteFetch($this->getSqlQuery(related: true));
     }
 
     // Copy links from one entity to another
-    public function duplicate(int $id, int $newId, bool $fromTemplate = false): int
+    public function duplicate(int $id, int $newId, bool $fromTemplate = false, bool $toTemplate = false): int
     {
-        $table = $fromTemplate ? $this->getTemplateTable() : $this->getTable();
-        $sql = 'INSERT IGNORE INTO ' . $this->getTable() . ' (item_id, link_id)
+        $sourceTable = $fromTemplate ? $this->getTemplateTable() : $this->getTable();
+        $targetTable = $toTemplate ? $this->getTemplateTable() : $this->getTable();
+        $sql = 'INSERT IGNORE INTO ' . $targetTable . ' (item_id, link_id)
             SELECT :new_id, link_id
-            FROM ' . $table . '
+            FROM ' . $sourceTable . '
             WHERE item_id = :old_id';
         $req = $this->Db->prepare($sql);
         $req->bindParam(':new_id', $newId, PDO::PARAM_INT);
@@ -90,9 +105,9 @@ abstract class AbstractLinks extends AbstractRest
     }
 
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
-        $this->Entity->canOrExplode('write');
+        $this->Entity->canOrExplode(AccessType::Write);
 
         $sql = 'DELETE FROM ' . $this->getTable() . ' WHERE link_id = :link_id AND item_id = :item_id';
         $req = $this->Db->prepare($sql);
@@ -114,14 +129,14 @@ abstract class AbstractLinks extends AbstractRest
         $jsonPath = sprintf(
             '$.%s.%s.type',
             MetadataEnum::ExtraFields->value,
-            json_encode($extraFieldKey, JSON_HEX_APOS | JSON_THROW_ON_ERROR)
+            json_encode($extraFieldKey, JSON_THROW_ON_ERROR)
         );
         $sql = sprintf(
-            "SELECT metadata->>'%s' FROM %s WHERE id = :id",
-            $jsonPath,
+            'SELECT JSON_UNQUOTE(JSON_EXTRACT(metadata, :json_path)) FROM %s WHERE id = :id',
             $this->Entity->entityType->value,
         );
         $req = $this->Db->prepare($sql);
+        $req->bindValue(':json_path', $jsonPath);
         $req->bindParam(':id', $this->Entity->id, PDO::PARAM_INT);
         $this->Db->execute($req);
         $extraFieldType = $req->fetchColumn();
@@ -130,27 +145,14 @@ abstract class AbstractLinks extends AbstractRest
             && $this->Entity->id === intval($targetId);
     }
 
-    // Add a link to an entity
     public function create(): int
     {
-        $this->Entity->canOrExplode('write');
-        // don't insert a link to the same entity, make sure we check for the type too
-        if ($this->Entity->id === $this->id && $this->Entity->entityType === $this->getTargetType()) {
-            return 0;
-        }
+        return $this->insertLinkToEntity(true);
+    }
 
-        // use IGNORE to avoid failure due to a key constraint violations
-        $sql = 'INSERT IGNORE INTO ' . $this->getTable() . ' (item_id, link_id) VALUES(:item_id, :link_id)';
-        $req = $this->Db->prepare($sql);
-        $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
-        $req->bindParam(':link_id', $this->id, PDO::PARAM_INT);
-
-        $res = $this->Db->execute($req);
-        if ($res && $req->rowCount() > 0) {
-            $this->createChangelog();
-            $this->Entity->touch();
-        }
-        return $this->id;
+    public function createForImport(): int
+    {
+        return $this->insertLinkToEntity(false);
     }
 
     abstract protected function getTargetType(): EntityType;
@@ -171,6 +173,32 @@ abstract class AbstractLinks extends AbstractRest
 
     abstract protected function getOtherImportTargetTable(): string;
 
+    private function insertLinkToEntity(bool $createChangelog): int
+    {
+        $this->Entity->canOrExplode(AccessType::Write);
+        // don't insert a link to the same entity, make sure we check for the type too
+        if ($this->Entity->id === $this->id && $this->Entity->entityType === $this->getTargetType()) {
+            return 0;
+        }
+        // this will throw exception if we don't have read access to target entity
+        $this->getTargetType()->toInstance($this->Entity->Users, $this->id);
+
+        // use IGNORE to avoid failure due to a key constraint violations
+        $sql = 'INSERT IGNORE INTO ' . $this->getTable() . ' (item_id, link_id) VALUES(:item_id, :link_id)';
+        $req = $this->Db->prepare($sql);
+        $req->bindParam(':item_id', $this->Entity->id, PDO::PARAM_INT);
+        $req->bindParam(':link_id', $this->id, PDO::PARAM_INT);
+
+        $res = $this->Db->execute($req);
+        if ($res && $req->rowCount() > 0) {
+            if ($createChangelog) {
+                $this->createChangelog();
+            }
+            $this->Entity->touch();
+        }
+        return $this->id;
+    }
+
     // returns title of the new link
     private function getTargetTitle(): string
     {
@@ -186,12 +214,16 @@ abstract class AbstractLinks extends AbstractRest
     private function createChangelog(Action $action = Action::Add): void
     {
         $verb = $action === Action::Destroy ? _('Removed') : _('Added');
-        // build the changelog message with title + clickable URL
-        $anchor = sprintf(
-            '<a href="%1$s">%2$s</a>',
-            Tools::eLabHtmlspecialchars(sprintf('/%s?mode=view&id=%d', $this->getTargetType()->toPage(), $this->id ?? 0)),
-            Tools::eLabHtmlspecialchars($this->getTargetTitle())
-        );
+        try {
+            $this->getTargetType()->toInstance($this->Entity->Users, $this->id);
+            $anchor = sprintf(
+                '<a href="%1$s">%2$s</a>',
+                Tools::eLabHtmlspecialchars(sprintf('/%s?mode=view&id=%d', $this->getTargetType()->toPage(), $this->id ?? 0)),
+                Tools::eLabHtmlspecialchars($this->getTargetTitle())
+            );
+        } catch (ForbiddenException | ResourceNotFoundException) {
+            $anchor = '';
+        }
         $Changelog = new Changelog($this->Entity);
         $Changelog->create(new ContentParams(
             'links',
@@ -202,7 +234,7 @@ abstract class AbstractLinks extends AbstractRest
     // On duplicate of an entity, copy its links (experiments, resources) into the new entity
     private function import(): int
     {
-        $this->Entity->canOrExplode('write');
+        $this->Entity->canOrExplode(AccessType::Write);
 
         $tableTypes = array(
             // same entity type: exp2exp, res2res
@@ -254,6 +286,7 @@ abstract class AbstractLinks extends AbstractRest
                     categoryt.id AS category_id,
                     categoryt.title AS category_title,
                     categoryt.color AS category_color,
+                    categoryt.color_fg AS category_color_fg,
                     statust.id AS status_id,
                     statust.title AS status_title,
                     statust.color AS status_color
@@ -283,7 +316,8 @@ abstract class AbstractLinks extends AbstractRest
                 : $this->getTable(),
             $this->getCatTable(),
             $this->getStatusTable(),
-            (new EntitySqlBuilder($this->Entity))->getCanFilter('canread'),
+            // deleted entries are already excluded by the state condition
+            (new EntitySqlBuilder($this->Entity))->getCanFilter('canread', false),
             $related
                 ? ''
                 : 'entity.elabid,',
@@ -299,7 +333,7 @@ abstract class AbstractLinks extends AbstractRest
     private function prepareBindExecuteFetch(string $sql): array
     {
         $req = $this->Db->prepare($sql);
-        $req->bindValue(':team_id', $this->Entity->Users->team ?? 0, PDO::PARAM_INT);
+        $req->bindValue(':team_id', $this->Entity->Users->getTeam(), PDO::PARAM_INT);
         $req->bindParam(':id', $this->Entity->id, PDO::PARAM_INT);
         $req->bindValue(':state_normal', State::Normal->value, PDO::PARAM_INT);
         $req->bindValue(':state_archived', State::Archived->value, PDO::PARAM_INT);

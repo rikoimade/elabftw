@@ -12,12 +12,8 @@ declare(strict_types=1);
 
 namespace Elabftw\Commands;
 
-use Elabftw\Services\HttpGetter;
-use Elabftw\Elabftw\Env;
-use Elabftw\Models\Config;
-use Elabftw\Models\Fingerprints;
-use Elabftw\Services\Fingerprinter;
-use GuzzleHttp\Client;
+use Elabftw\Models\CompoundsFingerprints;
+use Elabftw\Services\OpenBabelFingerprinter;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -25,6 +21,10 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Override;
 use Throwable;
+
+use function count;
+use function is_array;
+use function sprintf;
 
 /**
  * (Re)calculate fingerprints for stored compounds
@@ -44,7 +44,7 @@ final class FingerprintCompounds extends Command
     #[Override]
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $Fingerprints = new Fingerprints();
+        $Fingerprints = new CompoundsFingerprints();
         $compounds = $Fingerprints->getSmilesMissingFp((bool) $input->getOption('force'));
         $output->writeln(sprintf('Found %d compounds to process...', count($compounds)));
         if (count($compounds) === 0) {
@@ -55,9 +55,7 @@ final class FingerprintCompounds extends Command
             $output->writeln('Dry run mode: not processing anything.');
             return Command::SUCCESS;
         }
-        $proxy = Env::asBool('FINGERPRINTER_USE_PROXY') ? Config::getConfig()->configArr['proxy'] : '';
-        $fingerPrinterHttpGetter = new HttpGetter(new Client(), $proxy, !Env::asBool('DEV_MODE'));
-        $Fingerprinter = new Fingerprinter($fingerPrinterHttpGetter, Env::asUrl('FINGERPRINTER_URL'));
+        $Fingerprinter = new OpenBabelFingerprinter();
         foreach ($compounds as $compound) {
             if (empty($compound['smiles'])) {
                 $output->writeln(sprintf('Skipping compound with ID: %d (empty SMILES).', $compound['id']));
@@ -70,7 +68,7 @@ final class FingerprintCompounds extends Command
                     $output->writeln(sprintf('Skipping compound with ID: %d (invalid fingerprint payload).', $compound['id']));
                     continue;
                 }
-                new Fingerprints($compound['id'])->upsert($fp['data']);
+                new CompoundsFingerprints($compound['id'])->upsert($fp['data']);
             } catch (Throwable $e) {
                 $output->writeln(sprintf('Error: %s', $e->getMessage()));
                 // continue with next compound

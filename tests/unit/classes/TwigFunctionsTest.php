@@ -12,6 +12,9 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use Elabftw\Models\AbstractEntity;
+use Elabftw\Models\Users\Users;
+
+use function date_default_timezone_get;
 
 class TwigFunctionsTest extends \PHPUnit\Framework\TestCase
 {
@@ -43,6 +46,11 @@ class TwigFunctionsTest extends \PHPUnit\Framework\TestCase
         $this->assertIsInt(TwigFunctions::getNumberOfQueries());
     }
 
+    public function testGetServerTimezone(): void
+    {
+        $this->assertSame(date_default_timezone_get(), TwigFunctions::getServerTimezone());
+    }
+
     public function testToDatetime(): void
     {
         $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', TwigFunctions::toDatetime('2023-02-01'));
@@ -59,6 +67,18 @@ class TwigFunctionsTest extends \PHPUnit\Framework\TestCase
     public function testCanToHuman(): void
     {
         $this->assertIsArray(TwigFunctions::canToHuman(AbstractEntity::EMPTY_CAN_JSON));
+    }
+
+    public function testCanToHumanDependsOnRequester(): void
+    {
+        $json = '{"teams": [], "teamgroups": [], "users": [1]}';
+        $sysadmin = new Users(1, 1);
+        $res = TwigFunctions::canToHuman($json, $sysadmin);
+        $this->assertSame($sysadmin->userData['email'], $res['users'][0]['email']);
+        // without requester (also how templates compiled before that argument existed call it): masked
+        $res = TwigFunctions::canToHuman($json);
+        $this->assertCount(1, $res['users']);
+        $this->assertStringContainsString('***', $res['users'][0]['email']);
     }
 
     public function testEnvAsBool(): void

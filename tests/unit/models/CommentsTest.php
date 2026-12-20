@@ -12,10 +12,15 @@ declare(strict_types=1);
 namespace Elabftw\Models;
 
 use Elabftw\Enums\Action;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Enums\BasePermissions;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Params\CommentParam;
 use Elabftw\Traits\TestsUtilsTrait;
+
+use function count;
+use function sprintf;
 
 class CommentsTest extends \PHPUnit\Framework\TestCase
 {
@@ -48,6 +53,18 @@ class CommentsTest extends \PHPUnit\Framework\TestCase
         $this->assertEquals($comment, $one['comment']);
     }
 
+    public function testAnonymousUserDoesNotSeeComments(): void
+    {
+        $this->Entity->patch(Action::Update, array('canread_base' => BasePermissions::Full->value));
+        $id = $this->Comments->postAction(Action::Create, array('comment' => 'Team only discussion'));
+        // an anonymous user can read the public entry, but not the comments on it
+        $AnonEntity = new Experiments(new AnonymousUser(1), $this->Entity->id);
+        $this->assertSame(array(), $AnonEntity->readOne()['comments']);
+        $this->assertSame(array(), new Comments($AnonEntity)->readAll());
+        $this->expectException(ForbiddenException::class);
+        new Comments($AnonEntity, $id)->readOne();
+    }
+
     public function testUpdate(): void
     {
         $id = $this->Comments->postAction(Action::Create, array('comment' => 'Ohai'));
@@ -64,7 +81,7 @@ class CommentsTest extends \PHPUnit\Framework\TestCase
     {
         $ImmutableComments = new ImmutableComments($this->Entity);
         $ImmutableComments->setId($ImmutableComments->create(new CommentParam('An immutable comment')));
-        $this->expectException(IllegalActionException::class);
+        $this->expectException(ForbiddenException::class);
         $ImmutableComments->update(new CommentParam('Nope'));
     }
 
@@ -77,7 +94,7 @@ class CommentsTest extends \PHPUnit\Framework\TestCase
 
     public function testSetWrongId(): void
     {
-        $this->expectException(IllegalActionException::class);
+        $this->expectException(ImproperActionException::class);
         $this->Comments->setId(0);
     }
 }

@@ -17,6 +17,10 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use Psr\Http\Message\ResponseInterface;
 
+use function array_merge;
+use function in_array;
+use function sprintf;
+
 /**
  * HTTP wrapper
  * @final mocked in tests
@@ -74,6 +78,33 @@ class HttpGetter
     {
         try {
             $res = $this->client->request('PATCH', $url, array_merge(
+                array(
+                    'proxy' => $this->proxy,
+                    'timeout' => self::REQUEST_TIMEOUT,
+                    'verify' => $this->verifyTls,
+                ),
+                $options,
+            ));
+        } catch (ConnectException $e) {
+            throw new ImproperActionException(sprintf('Error connecting to remote server: %s', $url), $e->getCode(), $e);
+        }
+        return $res;
+    }
+
+    public function put(string $url, array $options = array()): ResponseInterface
+    {
+        return $this->request('PUT', $url, $options);
+    }
+
+    public function delete(string $url, array $options = array()): ResponseInterface
+    {
+        return $this->request('DELETE', $url, $options);
+    }
+
+    private function request(string $method, string $url, array $options): ResponseInterface
+    {
+        try {
+            $res = $this->client->request($method, $url, array_merge(
                 array(
                     'proxy' => $this->proxy,
                     'timeout' => self::REQUEST_TIMEOUT,

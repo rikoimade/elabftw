@@ -13,16 +13,18 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use DateTime;
-use Elabftw\Enums\Orderby;
-use Elabftw\Enums\Sort;
-use Elabftw\Models\TeamGroups;
-use Elabftw\Models\Teams;
 use Elabftw\Models\Users\Users;
 use Symfony\Component\HttpFoundation\Request;
 
 use function memory_get_usage;
 use function microtime;
 use function round;
+use function array_rand;
+use function array_splice;
+use function count;
+use function date_default_timezone_get;
+use function in_array;
+use function json_decode;
 
 /**
  * Functions used by Twig in templates
@@ -87,6 +89,11 @@ final class TwigFunctions
         return $Db->getNumberOfQueries();
     }
 
+    public static function getServerTimezone(): string
+    {
+        return date_default_timezone_get();
+    }
+
     /**
      * Get a formatted date relative to now
      * Input is fed directly to the modify function of DateTime
@@ -106,20 +113,13 @@ final class TwigFunctions
         return false;
     }
 
-    public static function canToHuman(string $json): array
+    /**
+     * Resolve the ids of a permissions json for display, as seen by the requester: use it as canToHuman(App.Users)
+     * Without a requester, fall back to a user without any rights: emails masked and only visible teams resolved.
+     * Templates compiled before the requester argument existed call it with the json only, so it must stay optional.
+     */
+    public static function canToHuman(string $json, ?Users $requester = null): array
     {
-        $PermissionsHelper = new PermissionsHelper();
-        $Users = new Users();
-        return $PermissionsHelper->translate(new Teams($Users), new TeamGroups($Users), $json);
-    }
-
-    public static function getSortIcon(string $orderBy): string
-    {
-        $Request = Request::createFromGlobals();
-        $sort = null;
-        if (Orderby::tryFrom($orderBy) === Orderby::tryFrom($Request->query->getAlpha('order'))) {
-            $sort = Sort::tryFrom($Request->query->getAlpha('sort'));
-        }
-        return $sort === null ? 'fa-sort' : $sort->toFa();
+        return new PermissionsHelper()->translate($requester ?? new Users(), $json);
     }
 }

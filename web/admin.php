@@ -13,11 +13,10 @@ declare(strict_types=1);
 namespace Elabftw\Elabftw;
 
 use Elabftw\Enums\PasswordComplexity;
-use Elabftw\Exceptions\AppException;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Enums\AccessType;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Factories\LinksFactory;
-use Elabftw\Models\ExperimentsStatus;
-use Elabftw\Models\ItemsStatus;
+use Elabftw\Models\FavTags;
 use Elabftw\Models\ItemsTypes;
 use Elabftw\Models\TeamGroups;
 use Elabftw\Models\TeamTags;
@@ -27,10 +26,10 @@ use Elabftw\Services\Filter;
 use Elabftw\Services\UsersHelper;
 use Exception;
 use GuzzleHttp\Client;
-use Symfony\Component\HttpFoundation\InputBag;
 use Symfony\Component\HttpFoundation\Response;
 
 use function array_filter;
+use function _;
 
 /**
  * Administration panel of a team
@@ -42,24 +41,23 @@ $Response = new Response();
 try {
     $Response->prepare($App->Request);
     if (!$App->Users->isAdmin) {
-        throw new IllegalActionException('Non admin user tried to access admin controller.');
+        throw new ForbiddenException('Non admin user tried to access admin controller.');
     }
 
     $ItemsTypes = new ItemsTypes($App->Users, Filter::intOrNull($Request->query->getInt('templateid')));
-    $Status = new ExperimentsStatus($App->Teams);
-    $ItemsStatus = new ItemsStatus($App->Teams);
     $TeamTags = new TeamTags($App->Users);
     $TeamGroups = new TeamGroups($App->Users);
     $PermissionsHelper = new PermissionsHelper();
     $teamStats = $App->Teams->getStats($App->Users->userData['team']);
+    $FavTags = new FavTags($App->Users);
+    $favTagsArr = $FavTags->readAll();
 
     if ($App->Request->query->has('templateid')) {
         $ItemsTypes->setId($App->Request->query->getInt('templateid'));
-        $ItemsTypes->canOrExplode('write');
+        $ItemsTypes->canOrExplode(AccessType::Write);
         $ContainersLinks = LinksFactory::getContainersLinks($ItemsTypes);
         $ItemsTypes->entityData['containers'] = $ContainersLinks->readAll();
     }
-    $statusArr = $Status->readAll($Status->getQueryParams(new InputBag(array('limit' => 9999))));
     $teamGroupsArr = $TeamGroups->readAll();
     $allTeamUsersArr = $App->Users->readAllFromTeam();
     // only the unvalidated ones
@@ -108,24 +106,22 @@ try {
         'tagsArr' => $TeamTags->readAll(),
         'metadataGroups' => $metadataGroups,
         'allTeamgroupsArr' => $TeamGroups->readAllEverything(),
-        'statusArr' => $statusArr,
-        'itemsStatusArr' => $ItemsStatus->readAll(),
+        'statusArr' => $App->experimentsStatusArr,
+        'itemsStatusArr' => $App->itemsStatusArr,
+        'favTagsArr' => $favTagsArr,
         'pageTitle' => _('Admin panel'),
         'passwordInputHelp' => $passwordComplexity->toHuman(),
         'passwordInputPattern' => $passwordComplexity->toPattern(),
         'teamGroupsArr' => $teamGroupsArr,
         'visibilityArr' => $PermissionsHelper->getAssociativeArray(),
         'remoteDirectoryUsersArr' => $remoteDirectoryUsersArr,
-        'scopedTeamgroupsArr' => $TeamGroups->readScopedTeamgroups(),
         'teamStats' => $teamStats,
-        'teamsArr' => $App->Teams->readAllComplete(),
+        'teamsArr' => $App->Teams->readAllForRequester(),
         'visibleTeamsArr' => $App->Teams->readAllVisible(),
         'unvalidatedUsersArr' => $unvalidatedUsersArr,
         'usersArr' => $usersArr,
     );
     $Response->setContent($App->render($template, $renderArr));
-} catch (AppException $e) {
-    $Response = $e->getResponseFromException($App);
 } catch (Exception $e) {
     $Response = $App->getResponseFromException($e);
 } finally {

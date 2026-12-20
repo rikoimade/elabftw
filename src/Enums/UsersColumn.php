@@ -35,6 +35,7 @@ enum UsersColumn: string
     case Entrypoint = 'entrypoint';
     case Firstname = 'firstname';
     case IncFilesPdf = 'inc_files_pdf';
+    case InvenioRdmToken = 'inveniordm_token';
     case IsSysadmin = 'is_sysadmin';
     case Lang = 'lang';
     case Lastname = 'lastname';
@@ -42,6 +43,10 @@ enum UsersColumn: string
     case MfaSecret = 'mfa_secret';
     case NotifCommentCreated = 'notif_comment_created';
     case NotifCommentCreatedEmail = 'notif_comment_created_email';
+    case NotifBookingApprovalRequested = 'notif_booking_approval_requested';
+    case NotifBookingApprovalRequestedEmail = 'notif_booking_approval_requested_email';
+    case NotifBookingApprovalUpdated = 'notif_booking_approval_updated';
+    case NotifBookingApprovalUpdatedEmail = 'notif_booking_approval_updated_email';
     case NotifEventDeleted = 'notif_event_deleted';
     case NotifEventDeletedEmail = 'notif_event_deleted_email';
     case NotifStepDeadline = 'notif_step_deadline';
@@ -55,6 +60,8 @@ enum UsersColumn: string
     case Orgid = 'orgid';
     case PdfFormat = 'pdf_format';
     case PdfSignature = 'pdf_sig';
+    case PrimaryBg = 'primary_bg';
+    case PrimaryFg = 'primary_fg';
     case ScCreate = 'sc_create';
     case ScEdit = 'sc_edit';
     case ScopeExperiments = 'scope_experiments';
@@ -62,7 +69,6 @@ enum UsersColumn: string
     case ScopeItems = 'scope_items';
     case ScopeItemsTypes = 'scope_items_types';
     case ScopeExperimentsTemplates = 'scope_experiments_templates';
-    case ScopeTeamgroups = 'scope_teamgroups';
     case ScFavorite = 'sc_favorite';
     case SchedulerLayout = 'scheduler_layout';
     case ScSearch = 'sc_search';

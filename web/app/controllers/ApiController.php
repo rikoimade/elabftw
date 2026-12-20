@@ -11,17 +11,19 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
-use Elabftw\Controllers\Apiv1Controller;
 use Elabftw\Controllers\Apiv2Controller;
+use Elabftw\Controllers\Apiv3Controller;
 use Elabftw\Exceptions\AppException;
+use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Exceptions\UnauthorizedException;
-use Elabftw\Models\Users\ActiveUser;
+use Elabftw\Models\Users\AuthenticatedUser;
 use Elabftw\Models\ApiKeys;
 use Elabftw\Models\Users\Users;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 
 use function dirname;
+use function str_starts_with;
 
 /**
  * Entrypoint for API requests. Nginx redirects all the /api/vN requests here.
@@ -35,25 +37,37 @@ try {
     if ($App->Request->getMethod() === Request::METHOD_OPTIONS) {
         return new JsonResponse();
     }
-    // check if the authorization header starts with Basic it means it's a basic auth header and we ignore it.
-    if ($App->Request->server->has('HTTP_AUTHORIZATION') && !str_starts_with($App->Request->server->get('HTTP_AUTHORIZATION'), 'Basic')) {
+
+    // allow requests to branding assets without auth
+    $isPublicBrandingBinaryRequest = Tools::isPublicBrandingBinaryRequest($App->Request);
+
+    if (!$isPublicBrandingBinaryRequest && $App->Request->server->has('HTTP_AUTHORIZATION') && !str_starts_with($App->Request->server->get('HTTP_AUTHORIZATION'), 'Basic')) {
         // verify the key and load user info
         $ApiKeys = new ApiKeys(new Users());
         $key = $ApiKeys->readFromApiKey($App->Request->server->get('HTTP_AUTHORIZATION') ?? '');
         // replace the Users in App
-        $App->Users = new ActiveUser($key['userid'], $key['team']);
+        $App->Users = new AuthenticatedUser($key['userid'], $key['team']);
+        // remember which key made this request: webhook events put its id (the api_keys
+        // primary key, not the secret) in the payload, so an integration can skip the
+        // changes it made itself instead of reacting to its own writes in a loop
+        $App->Users->apiKeyId = $key['id'];
         $canWrite = (bool) $key['can_write'];
     } else {
-        if ($App->Session->get('is_auth') !== 1) {
+        if (!$isPublicBrandingBinaryRequest && $App->Session->get('is_auth') !== 1) {
             throw new UnauthorizedException();
+        }
+
+        if ($isPublicBrandingBinaryRequest) {
+            $canWrite = false;
         }
     }
 
-    if (str_contains($App->Request->server->get('QUERY_STRING'), 'api/v2')) {
-        $Controller = new Apiv2Controller($App->Users, $App->Request);
-    } else {
-        $Controller = new Apiv1Controller($App->Users, $App->Request);
-    }
+    $Controller = match ($App->Request->server->getInt('ELABFTW_API_VERSION')) {
+        2 => new Apiv2Controller($App->Users, $App->Request),
+        3 => new Apiv3Controller($App->Users, $App->Request),
+        default => throw new ImproperActionException('Incorrect API route'),
+    };
+
     $Controller->canWrite = $canWrite;
     $Controller->getResponse()->send();
 } catch (AppException $e) {

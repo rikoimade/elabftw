@@ -19,6 +19,8 @@ use Elabftw\Enums\Classification;
 use Mpdf\Mpdf;
 use Override;
 
+use function dirname;
+
 /**
  * Mother class of the Make*Pdf services
  */
@@ -35,6 +37,7 @@ abstract class AbstractMakePdf extends AbstractMake implements PdfMakerInterface
     public function __construct(
         MpdfProviderInterface $mpdfProvider,
         protected bool $includeChangelog = false,
+        protected bool $includeLinkedEntities = true,
         protected Classification $classification = Classification::None,
     ) {
         parent::__construct();

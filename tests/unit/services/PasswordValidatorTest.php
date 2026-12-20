@@ -13,58 +13,27 @@ namespace Elabftw\Services;
 
 use Elabftw\Enums\PasswordComplexity;
 use Elabftw\Exceptions\ImproperActionException;
+use PHPUnit\Framework\Attributes\TestWith;
 
 class PasswordValidatorTest extends \PHPUnit\Framework\TestCase
 {
-    private PasswordValidator $PasswordValidator;
-
-    protected function setUp(): void
+    #[TestWith(array(PasswordComplexity::None, 'abcdefghijkl', 'ab'), 'ASCII length')]
+    #[TestWith(array(PasswordComplexity::None, 'みうろねかたへゆのけをけ', 'みうろねか'), 'Japanese length')]
+    #[TestWith(array(PasswordComplexity::Medium, 'Abcdefghijkl6', 'Abcdefghijkl'), 'medium complexity')]
+    #[TestWith(array(PasswordComplexity::Strong, 'Abcdefghijkl6.', 'Abcdefghijkl6'), 'strong complexity')]
+    public function testPasswordPolicy(PasswordComplexity $complexity, string $valid, string $invalid): void
     {
-        $this->PasswordValidator = new PasswordValidator(6, PasswordComplexity::None);
-
-    }
-
-    public function testPasswordLength(): void
-    {
-        // 12 chars ascii
-        $this->assertTrue($this->PasswordValidator->validate('abcdefghijkl'));
+        $this->assertTrue(new PasswordValidator(6, $complexity, $valid)->validate());
         $this->expectException(ImproperActionException::class);
-        $this->PasswordValidator->validate('aa');
-    }
-
-    public function testPasswordJapanese(): void
-    {
-        // 12 chars japanese
-        $this->assertTrue($this->PasswordValidator->validate('みうろねかたへゆのけをけ'));
-
-        // 5 chars japanese
-        $this->expectException(ImproperActionException::class);
-        $this->PasswordValidator->validate('みうろねか');
+        new PasswordValidator(6, $complexity, $invalid)->validate();
     }
 
     public function testPasswordWeak(): void
     {
-        $PasswordValidator = new PasswordValidator(6, PasswordComplexity::Weak);
-        $this->assertTrue($PasswordValidator->validate('Abcdef'));
+        $this->assertTrue(new PasswordValidator(6, PasswordComplexity::Weak, 'Abcdef')->validate());
         // no capital letters but japanese characters
-        $this->assertTrue($PasswordValidator->validate('みうろねのけをけか'));
+        $this->assertTrue(new PasswordValidator(6, PasswordComplexity::Weak, 'みうろねのけをけか')->validate());
         $this->expectException(ImproperActionException::class);
-        $PasswordValidator->validate('abcdefghijkl');
-    }
-
-    public function testPasswordMedium(): void
-    {
-        $PasswordValidator = new PasswordValidator(6, PasswordComplexity::Medium);
-        $this->assertTrue($PasswordValidator->validate('Abcdefghijkl6'));
-        $this->expectException(ImproperActionException::class);
-        $PasswordValidator->validate('Abcdefghijkl');
-    }
-
-    public function testPasswordStrong(): void
-    {
-        $PasswordValidator = new PasswordValidator(6, PasswordComplexity::Strong);
-        $this->assertTrue($PasswordValidator->validate('Abcdefghijkl6.'));
-        $this->expectException(ImproperActionException::class);
-        $PasswordValidator->validate('Abcdefghijkl6');
+        new PasswordValidator(6, PasswordComplexity::Weak, 'abcdefghijkl')->validate();
     }
 }

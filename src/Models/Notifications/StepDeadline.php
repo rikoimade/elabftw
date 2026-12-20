@@ -15,8 +15,12 @@ namespace Elabftw\Models\Notifications;
 use Elabftw\Elabftw\Env;
 use Elabftw\Enums\Notifications;
 use Elabftw\Interfaces\MailableInterface;
+use Elabftw\Models\Users\Users;
 use PDO;
 use Override;
+
+use function _;
+use function sprintf;
 
 final class StepDeadline extends AbstractNotifications implements MailableInterface
 {
@@ -30,16 +34,17 @@ final class StepDeadline extends AbstractNotifications implements MailableInterf
     protected Notifications $category = Notifications::StepDeadline;
 
     public function __construct(
+        Users $targetUser,
         private int $stepId,
         private int $entityId,
         private string $entityPage,
         private string $deadline,
     ) {
-        parent::__construct();
+        parent::__construct($targetUser);
     }
 
     #[Override]
-    public function create(int $userid): int
+    public function create(): int
     {
         // try to delete already existing notification for this step and return if there was one
         if ($this->destroy()) {
@@ -47,24 +52,50 @@ final class StepDeadline extends AbstractNotifications implements MailableInterf
         }
 
         // otherwise, create a notification
-        return parent::create($userid);
+        return parent::create();
+    }
+
+    public function updateDeadline(): bool
+    {
+        // Keep the original recipient and rearm notifications only when the deadline changes.
+        $sql = 'UPDATE notifications AS n
+            INNER JOIN users ON users.userid = n.userid
+            SET n.body = JSON_SET(n.body, "$.deadline", :deadline),
+                n.is_ack = IF(users.notif_step_deadline = 1, 0, 1),
+                n.email_sent = 0,
+                n.email_sent_at = NULL
+            WHERE n.category = :category
+                AND n.body->"$.step_id" = :step_id
+                AND n.body->"$.entity_page" = :entity_page
+                AND n.body->>"$.deadline" <> :deadline';
+        $req = $this->Db->prepare($sql);
+        $req->bindValue(':deadline', $this->deadline);
+        $req->bindValue(':category', $this->category->value, PDO::PARAM_INT);
+        $req->bindValue(':step_id', $this->stepId, PDO::PARAM_INT);
+        $req->bindValue(':entity_page', $this->entityPage);
+        return $this->Db->execute($req);
     }
 
     #[Override]
     public function getEmail(): array
     {
-        $body = sprintf(
-            '%s%s/%s?mode=view&id=%d&highlightstep=%d#step_view_%d',
-            _('Hello. A step deadline is approaching: '),
+        $subject = _('A step deadline is approaching.');
+        $url = sprintf(
+            '%s/%s?mode=view&id=%d&highlightstep=%d#step_view_%d',
             Env::asUrl('SITE_URL'),
             $this->entityPage,
             $this->entityId,
             $this->stepId,
             $this->stepId,
         );
+        $body = sprintf(
+            '%s %s',
+            $subject,
+            $url,
+        );
 
         return array(
-            'subject' => _('A step deadline is approaching.'),
+            'subject' => $subject,
             'body' => $body,
         );
     }

@@ -15,6 +15,8 @@ namespace Elabftw\Controllers;
 use Elabftw\Models\ItemsStatus;
 use Override;
 
+use function _;
+
 /**
  * For resources-status.php
  */
@@ -29,7 +31,7 @@ final class ItemsStatusController extends AbstractStatusController
     #[Override]
     protected function getPageTitle(): string
     {
-        return _('Resources status');
+        return _('Resource status');
     }
 
     #[Override]

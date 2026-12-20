@@ -14,15 +14,19 @@ namespace Elabftw\Services;
 
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Traits\TestsUtilsTrait;
+use PHPUnit\Framework\Attributes\TestWith;
 
 class EmailValidatorTest extends \PHPUnit\Framework\TestCase
 {
     use TestsUtilsTrait;
 
-    public function testValidEmail(): void
+    #[TestWith(array('blah@example.com', null), 'unrestricted')]
+    #[TestWith(array('yolololol@yopmail.com', 'yopmail.com'), 'allowed domain')]
+    #[TestWith(array('yolololol@institute.department.Example.Org', '*.example.org'), 'wildcard')]
+    public function testAcceptsValidEmail(string $email, ?string $domain): void
     {
-        $EmailValidator = new EmailValidator('blah@example.com');
-        $EmailValidator->validate();
+        $EmailValidator = new EmailValidator($email, emailDomain: $domain);
+        $this->assertSame($email, $EmailValidator->validate());
     }
 
     public function testDomainIsEmptyString(): void
@@ -41,30 +45,21 @@ class EmailValidatorTest extends \PHPUnit\Framework\TestCase
         $EmailValidator->validate();
     }
 
-    public function testInvalidEmail(): void
+    #[TestWith(array('blahexample.com', null), 'malformed')]
+    #[TestWith(array('tata@yopmail.com', null), 'duplicate')]
+    #[TestWith(array('yolololol@yopmail.com', 'example.org'), 'forbidden domain')]
+    public function testRejectsInvalidEmail(string $email, ?string $domain): void
     {
-        $EmailValidator = new EmailValidator('blahexample.com');
+        $EmailValidator = new EmailValidator($email, emailDomain: $domain);
         $this->expectException(ImproperActionException::class);
         $EmailValidator->validate();
     }
 
-    public function testDuplicateEmail(): void
+    public function testWildcardDomainDoesNotMatchApex(): void
     {
-        $EmailValidator = new EmailValidator('tata@yopmail.com');
+        $EmailValidator = new EmailValidator('yolololol@example.org', false, '*.example.org');
         $this->expectException(ImproperActionException::class);
-        $EmailValidator->validate();
-    }
-
-    public function testForbiddenDomain(): void
-    {
-        $EmailValidator = new EmailValidator('yolololol@yopmail.com', false, 'example.org');
-        $this->expectException(ImproperActionException::class);
-        $EmailValidator->validate();
-    }
-
-    public function testAllowedDomain(): void
-    {
-        $EmailValidator = new EmailValidator('yolololol@yopmail.com', false, 'yopmail.com');
+        $this->expectExceptionMessageMatches('/This email domain is not allowed/');
         $EmailValidator->validate();
     }
 

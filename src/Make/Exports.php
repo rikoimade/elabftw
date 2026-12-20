@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Elabftw\Make;
 
+use Elabftw\AuditEvent\Export;
 use Elabftw\Controllers\DownloadController;
 use Elabftw\Elabftw\EntitySlugsSqlBuilder;
 use Elabftw\Elabftw\Invoker;
@@ -19,11 +20,17 @@ use Elabftw\Elabftw\Tools;
 use Elabftw\Enums\Action;
 use Elabftw\Enums\ExportFormat;
 use Elabftw\Enums\State;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Enums\Storage;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
+use Elabftw\Factories\CompoundsFactory;
 use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Interfaces\StorageInterface;
 use Elabftw\Models\AbstractRest;
+use Elabftw\Models\AuditLogs;
+use Elabftw\Models\Instance2Rors;
+use Elabftw\Models\Teams2Rors;
+use Elabftw\Models\Users2Rors;
 use Elabftw\Models\Users\Users;
 use Elabftw\Services\Filter;
 use Elabftw\Services\MpdfProvider;
@@ -39,6 +46,12 @@ use ValueError;
 use ZipStream\ZipStream;
 
 use function hash_file;
+use function _;
+use function count;
+use function date;
+use function fclose;
+use function fopen;
+use function sprintf;
 
 /**
  * Handle data exports
@@ -92,8 +105,10 @@ final class Exports extends AbstractRest
         $DownloadController = new DownloadController(
             $this->fs,
             $export['long_name'],
+            $this->requester,
+            Storage::EXPORTS,
             $export['real_name'],
-            true,
+            forceDownload: true,
         );
         return $DownloadController->getResponse();
     }
@@ -177,7 +192,7 @@ final class Exports extends AbstractRest
     }
 
     #[Override]
-    public function destroy(): bool
+    public function destroy(bool $recursive = false): bool
     {
         $request = $this->readOne();
         if ($request['long_name']) {
@@ -236,13 +251,16 @@ final class Exports extends AbstractRest
         foreach ($entitySlugs as $slug) {
             try {
                 $entityArr[] = $slug->type->toInstance($this->requester, $slug->id);
-            } catch (IllegalActionException) {
+            } catch (ForbiddenException) {
                 // TODO figure out why we encounter instances with no read access in the first place
                 continue;
             }
         }
 
         $absolutePath = $this->storage->getAbsoluteUri($longName);
+        $instance2Rors = new Instance2Rors();
+        $teams2Rors = new Teams2Rors($this->requester->getTeam());
+        $users2Rors = new Users2Rors($this->requester->getUserid());
 
         switch ($format) {
             case ExportFormat::Eln:
@@ -253,10 +271,19 @@ final class Exports extends AbstractRest
                 }
                 $ZipStream = new ZipStream(sendHttpHeaders: false, outputStream: $fileStream);
                 if ($format === ExportFormat::Eln) {
-                    $Maker = new MakeEln($this->logger, $ZipStream, $this->requester, $entityArr);
+                    $Maker = new MakeEln(
+                        $this->logger,
+                        $ZipStream,
+                        $this->requester,
+                        $entityArr,
+                        $instance2Rors,
+                        $teams2Rors,
+                        $users2Rors,
+                        CompoundsFactory::getCompounds($this->requester),
+                    );
                 } else {
                     $Maker = new MakeBackupZip($ZipStream, $this->requester, $entityArr, $usePdfa, $includeChangelog, $includeJson);
-                };
+                }
                 $Maker->getStreamZip();
                 fclose($fileStream);
                 break;
@@ -266,7 +293,7 @@ final class Exports extends AbstractRest
                     $this->requester->userData['pdf_format'],
                     $usePdfa,
                 );
-                $Maker = new MakeMultiPdf($this->logger, $mpdfProvider, $this->requester, $entityArr, $includeChangelog);
+                $Maker = new MakeMultiPdf($this->logger, $mpdfProvider, $this->requester, $entityArr, $instance2Rors, $teams2Rors, $users2Rors, $includeChangelog);
                 $this->fs->write($longName, $Maker->getFileContent());
                 break;
             case ExportFormat::Json:
@@ -286,6 +313,7 @@ final class Exports extends AbstractRest
         $this->update('hash', $hash);
         $this->update('hash_algo', self::HASH_ALGO);
         $this->update('state', State::Normal->value);
+        AuditLogs::create(new Export($this->requester->getUserid(), count($entityArr)));
         return State::Normal;
     }
 

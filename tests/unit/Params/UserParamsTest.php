@@ -13,6 +13,7 @@ namespace Elabftw\Params;
 
 use Elabftw\Enums\Entrypoint;
 use Elabftw\Exceptions\ImproperActionException;
+use PHPUnit\Framework\Attributes\TestWith;
 
 class UserParamsTest extends \PHPUnit\Framework\TestCase
 {
@@ -36,17 +37,10 @@ class UserParamsTest extends \PHPUnit\Framework\TestCase
         $this->assertEquals($orcid, $params->getContent());
     }
 
-    public function testInvalidOrcidFormat(): void
+    #[TestWith(array('1234-5678-1212-001'), 'format')]
+    #[TestWith(array('1234-5678-1212-000X'), 'checksum')]
+    public function testInvalidOrcid(string $orcid): void
     {
-        $orcid = '1234-5678-1212-001';
-        $params = new UserParams('orcid', $orcid);
-        $this->expectException(ImproperActionException::class);
-        $params->getContent();
-    }
-
-    public function testInvalidOrcidChecksum(): void
-    {
-        $orcid = '1234-5678-1212-000X';
         $params = new UserParams('orcid', $orcid);
         $this->expectException(ImproperActionException::class);
         $params->getContent();
@@ -64,5 +58,39 @@ class UserParamsTest extends \PHPUnit\Framework\TestCase
         $entrypoint = 'test';
         $params = new UserParams('entrypoint', $entrypoint);
         $this->assertEquals(Entrypoint::Dashboard->value, $params->getContent());
+    }
+
+    public function testPrimaryFg(): void
+    {
+        $params = new UserParams('primary_fg', 'A1B2C3');
+        $this->assertSame('a1b2c3', $params->getContent());
+        $params = new UserParams('primary_fg', null);
+        $this->assertNull($params->getContent());
+        $params = new UserParams('primary_fg', '');
+        $this->assertNull($params->getContent());
+        $params = new UserParams('primary_fg', '#fff');
+        $this->expectException(ImproperActionException::class);
+        $params->getContent();
+    }
+
+    public function testDefaultReadWriteBase(): void
+    {
+        $params = new UserParams('default_read_base', 10);
+        $this->assertSame(10, $params->getContent());
+        $params = new UserParams('default_write_base', 10);
+        $this->assertSame(10, $params->getContent());
+    }
+
+    public function testBookingApprovalNotificationPreferences(): void
+    {
+        foreach (array(
+            'notif_booking_approval_requested',
+            'notif_booking_approval_requested_email',
+            'notif_booking_approval_updated',
+            'notif_booking_approval_updated_email',
+        ) as $target) {
+            $this->assertSame('0', (new UserParams($target, '0'))->getContent());
+            $this->assertSame('1', (new UserParams($target, '1'))->getContent());
+        }
     }
 }

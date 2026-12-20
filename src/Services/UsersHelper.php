@@ -13,11 +13,16 @@ declare(strict_types=1);
 namespace Elabftw\Services;
 
 use Elabftw\Elabftw\Db;
+use Elabftw\Enums\EntityType;
 use Elabftw\Enums\State;
 use Elabftw\Models\Users\Users;
+use Elabftw\Params\BaseQueryParams;
 use PDO;
 
 use function array_column;
+use function sprintf;
+use function array_filter;
+use function array_values;
 
 /**
  * When we want to check for something.
@@ -38,28 +43,11 @@ class UsersHelper
         return $this->hasExperiments() || $this->hasItems() || $Users->isSysadmin() || $this->hasComments() || $this->hasTemplates() || $this->hasUploads();
     }
 
-    /**
-     * Count all the experiments owned by a user
-     */
-    public function countExperiments(): int
+    public function countEntity(EntityType $entityType, array $states = array(State::Normal, State::Archived)): int
     {
-        $sql = 'SELECT COUNT(id) FROM experiments WHERE userid = :userid AND state = :state';
+        $sql = sprintf('SELECT COUNT(id) FROM %s WHERE userid = :userid %s', $entityType->value, BaseQueryParams::statesToSql($entityType->value, $states));
         $req = $this->Db->prepare($sql);
         $req->bindParam(':userid', $this->userid, PDO::PARAM_INT);
-        $req->bindValue(':state', State::Normal->value, PDO::PARAM_INT);
-        $this->Db->execute($req);
-        return (int) $req->fetchColumn();
-    }
-
-    /**
-     * Count all the items owned by a user
-     */
-    public function countItems(): int
-    {
-        $sql = 'SELECT COUNT(id) FROM items WHERE userid = :userid AND state = :state';
-        $req = $this->Db->prepare($sql);
-        $req->bindParam(':userid', $this->userid, PDO::PARAM_INT);
-        $req->bindValue(':state', State::Normal->value, PDO::PARAM_INT);
         $this->Db->execute($req);
         return (int) $req->fetchColumn();
     }
@@ -93,19 +81,24 @@ class UsersHelper
     }
 
     /**
+     * Get the teams where user is not archived
+     *
+     * @return array<int, array{id: int, name: string, is_owner: int, is_admin: int, is_archived: int}>
+     */
+    public function getSelectableTeams(): array
+    {
+        return array_values(array_filter(
+            $this->getTeamsFromUserid(),
+            static fn(array $team): bool => $team['is_archived'] === 0,
+        ));
+    }
+
+    /**
      * Get teams id from a userid
      */
     public function getTeamsIdFromUserid(): array
     {
         return array_column($this->getTeamsFromUserid(), 'id');
-    }
-
-    /**
-     * Get teams name from a userid
-     */
-    public function getTeamsNameFromUserid(): array
-    {
-        return array_column($this->getTeamsFromUserid(), 'name');
     }
 
     private function countComments(): int
@@ -137,12 +130,12 @@ class UsersHelper
 
     private function hasExperiments(): bool
     {
-        return $this->countExperiments() > 0;
+        return $this->countEntity(EntityType::Experiments) > 0;
     }
 
     private function hasItems(): bool
     {
-        return $this->countItems() > 0;
+        return $this->countEntity(EntityType::Items) > 0;
     }
 
     private function hasComments(): bool

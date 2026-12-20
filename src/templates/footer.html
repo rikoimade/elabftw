@@ -15,6 +15,10 @@
       <i title='Report bug' class='fas fa-bug fa-lg'></i>
     </a>
 
+    {% if App.devMode -%}
+      <a title='{{ 'Interface'|trans }}' aria-label='{{ 'Interface'|trans }}' href='/interface.php'><i title='Interface' class='fa-solid fa-palette fa-fw'></i></a>
+    {%- endif %}
+
     <span>
       {%- if App.Config.configArr.privacy_policy -%}
         <a href='#' data-policy='privacy' data-action='show-policy'>{{ App.Config.configArr.privacy_policy_name }}</a>
@@ -33,15 +37,9 @@
 
   <p class='footer-right'>
   {{ 'Powered by'|trans }}
-    <a href='https://www.elabftw.net' target='_blank' rel='noopener'>eLabFTW</a> {% if App.Session.has('is_auth') %}<a href="{{ App.getWhatsnewLink(constant('Elabftw\\Elabftw\\App::INSTALLED_VERSION_INT')) }}" target='_blank' rel='noopener'>{{ constant('Elabftw\\Elabftw\\App::INSTALLED_VERSION') }}</a>{% endif %}{% if App.demoMode %} | Demo mode{% endif %}
+    <a href='https://www.elabftw.net' target='_blank' rel='noopener' class='link-like'>eLabFTW</a> {% if App.Session.has('is_auth') %}<a href="{{ App.getWhatsnewLink(constant('Elabftw\\Elabftw\\BuildInfo::VERSION_INT')) }}" target='_blank' rel='noopener' class='link-like'>{{ constant('Elabftw\\Elabftw\\BuildInfo::VERSION') }}</a>{% endif %}{% if App.demoMode %} | Demo mode{% endif %}
     <br>
-    Made with ♥ by <a href='https://www.deltablot.com' target='_blank' rel='noopener'>Deltablot</a>
-    {% if App.devMode -%}
-      <br>{{ 'Page generated in' }} {{ generationTime() }} {{ 'seconds'|trans }}
-      ({{ numberOfQueries() }} SQL)
-      <br>{{ 'Memory usage:'|trans }}
-      {{ memoryUsage()|formatBytes }} ({{ memoryUsage() }} {{ 'bytes'|trans }})
-    {% endif %}
+    Made with ♥ by <a href='https://www.deltablot.com' target='_blank' rel='noopener' class='link-like'>Deltablot</a>
   </p>
 </footer>
 
@@ -73,9 +71,37 @@
   </div>
 </div>
 
+{% if App.devMode -%}
+  {% set devGeneration = generationTime() %}
+  {% set devQueries = numberOfQueries() %}
+  {% set devMemory = memoryUsage() %}
+  <details id='devPerfDiv'>
+    <summary>
+      <strong><i class='fas fa-code fa-fw' aria-hidden='true'></i> DEV</strong>
+      <span class='dev-perf-metric' title='Server page generation time'><i class='fas fa-stopwatch fa-fw' aria-hidden='true'></i> {{ (devGeneration * 1000)|number_format(2, '.', '') }} ms</span>
+      <span class='dev-perf-metric' title='SQL queries'><i class='fas fa-database fa-fw' aria-hidden='true'></i> {{ devQueries }} SQL</span>
+      <span class='dev-perf-metric' title='PHP memory usage'><i class='fas fa-memory fa-fw' aria-hidden='true'></i> {{ devMemory|formatBytes }}</span>
+      <i class='fas fa-chevron-up dev-perf-chevron' aria-hidden='true'></i>
+    </summary>
+    <div class='dev-perf-details'>
+      <h3>Request overview</h3>
+      <dl>
+        <dt>Page</dt><dd>{{ App.Request.getScriptName|split('/')|last }}</dd>
+        <dt>Method</dt><dd>{{ App.Request.getMethod }}</dd>
+        <dt>PHP generation</dt><dd>{{ devGeneration }} s</dd>
+        <dt>SQL queries</dt><dd>{{ devQueries }}</dd>
+        <dt>PHP memory</dt><dd>{{ devMemory|formatBytes }} ({{ devMemory }} bytes)</dd>
+        <dt>Server timezone</dt><dd>{{ serverTimezone() }}</dd>
+      </dl>
+      <p>Measurements taken during server-side rendering.</p>
+    </div>
+  </details>
+{% endif %}
+
 <div id='user-prefs'
   data-lang='{{ App.getLang }}'
   data-jslang='{{ App.getJsLang }}'
+  data-timezone='{{ serverTimezone() }}'
   data-isodate='{{ App.Session.has('is_auth') ? App.Users.userData.use_isodate : '0' }}'
   data-sc-search='{{ App.Users.userData.sc_search|default('s') }}'
   data-sc-todolist='{{ App.Users.userData.sc_todo|default('t') }}'
@@ -88,8 +114,10 @@
 {# this is read by JS to get info about the state of current user #}
 <script type='application/json' id='core'>
   {
-    "isAnon": {{ App.Session.has('is_anon') ? 'true' : 'false' }},
+    "isAnon": {{ App.isAnonymous() ? 'true' : 'false' }},
     "isAuth": {{ App.Session.has('is_auth') ? 'true' : 'false' }},
-    "currentTeam": {{ App.Users.userData.team|default(-1) }}
+    "isAdmin": {{ App.Users.isAdmin ? 'true' : 'false' }},
+    "currentTeam": {{ App.Users.userData.team|default(-1) }},
+    "currentUserid": {{ App.Users.userid|default(-1) }}
   }
 </script>

@@ -11,18 +11,30 @@ declare(strict_types=1);
 
 namespace Elabftw\Elabftw;
 
-use Elabftw\Controllers\LoginController;
+use Elabftw\Auth\AccessKeyDownloadValidator;
+use Elabftw\Auth\AccessKeyVisitor;
+use Elabftw\Auth\AnonymousLoginValidator;
+use Elabftw\Auth\Cookie;
+use Elabftw\Auth\CookieLogin;
+use Elabftw\Auth\CookieToken;
+use Elabftw\Auth\LoginHelper;
+use Elabftw\Auth\UserLoginValidator;
+use Elabftw\Enums\EntityType;
+use Elabftw\Enums\Language;
 use Elabftw\Exceptions\DatabaseErrorException;
+use Elabftw\Exceptions\ForbiddenException;
+use Elabftw\Exceptions\DatabaseNotInstalledException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Exceptions\UnauthorizedException;
 use Elabftw\Models\Config;
+use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Models\Users\Users;
-use Elabftw\Services\LoginHelper;
+use Elabftw\Services\TeamFinder;
 use Exception;
-use League\Flysystem\Filesystem as Fs;
-use League\Flysystem\Local\LocalFilesystemAdapter;
 use PDOException;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\Session\Session;
 
 use function basename;
@@ -30,7 +42,10 @@ use function dirname;
 use function header;
 use function in_array;
 use function setcookie;
+use function str_starts_with;
 use function stripos;
+use function time;
+use function array_map;
 
 /**
  *   _       _ _
@@ -57,9 +72,9 @@ try {
     // PDO will throw an exception if the SQL structure is not imported yet
     try {
         $Config = Config::getConfig();
-    } catch (DatabaseErrorException | PDOException $e) {
+    } catch (DatabaseErrorException | DatabaseNotInstalledException | PDOException $e) {
         $Logger->critical('', array('Exception' => $e));
-        throw new ImproperActionException('<html><body style="padding:8vmin;background-color: #dbdbdb;color: #343434;font-family: sans-serif"><h1>Error encountered during MySQL initialization</h1><h2>Possible solutions:</h2><ul style="line-height:150%"><li>Make sure the database is initialized with <code style="background-color: black;color:white;padding:5px;border-radius: 5px;font-weight: bold">docker exec elabftw bin/init db:install</code></li><li>Make sure hostname and credentials for MySQL are correctly configured through environment variables</li><li>Make sure the database is operational and reachable (firewalls)</li></ul></body></html>');
+        throw new ImproperActionException('<html><body style="padding:8vmin;background-color: #dbdbdb;color: #343434;font-family: sans-serif"><h1>Error connecting to MySQL server</h1><h2>Possible solutions:</h2><ul style="line-height:150%"><li>Make sure the database is initialized with <code style="background-color: black;color:white;padding:5px;border-radius: 5px;font-weight: bold">docker exec elabftw bin/init db:install</code></li><li>Make sure hostname and credentials for MySQL are correctly configured through environment variables</li><li>Make sure the database is operational and reachable (firewalls)</li></ul></body></html>');
     }
 
     // CSRF
@@ -72,15 +87,22 @@ try {
         $Session->set('csrf', $Csrf->getToken());
     }
     // CSRF doesn't apply to SAML Assertion Consumer Service endpoint
-    if (basename($Request->getScriptName()) !== 'index.php') {
+    $isSamlAcs = basename($Request->getScriptName()) === 'LoginController.php'
+        && $Request->query->has('acs')
+        && $Request->request->has('SAMLResponse');
+
+    if (!$isSamlAcs) {
         $Csrf->validate();
     }
     // END CSRF
 
     // Show helpful screen if database schema needs update
-    $Update = new Update((int) $Config->configArr['schema'], new Sql(new Fs(new LocalFilesystemAdapter(dirname(__DIR__, 2) . '/src/sql'))));
     // throws InvalidSchemaException if schema is incorrect
-    $Update->checkSchema();
+    $Migrations = new Migrations(
+        FsTools::getFs(dirname(__DIR__, 2) . '/src/sql'),
+        useBuildInfo: !Env::asBool('DEV_MODE'),
+    );
+    new SchemaVersionChecker((int) $Config->configArr['schema'], $Migrations)->checkSchema();
 
     $App = new App($Request, $Session, $Config, $Logger, new Users(), Env::asBool('DEV_MODE'), Env::asBool('DEMO_MODE'));
     //-*-*-*-*-*-*-**-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-//
@@ -93,7 +115,6 @@ try {
     //-*-*-*-*-*-*-**-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-//
     // pages where you don't need to be logged in
     // only the script name, not the path because we use basename() on it
-    // Note: this should probably be merged into LoginController, maybe create a VisitorUser
     $nologinArr = array(
         // the api can be access with session or token (or only token for v1) so we skip auth here to do it later with custom logic
         'ApiController.php',
@@ -109,16 +130,90 @@ try {
         'ResetPasswordController.php',
     );
 
-    if (!in_array(basename($Request->getScriptName()), $nologinArr, true) && !$Session->has('is_auth')) {
-        // try to login our cookie or other methods not requiring a login action
-        $LoginController = new LoginController($App->Config->configArr, $Request, $App->Session, Env::asBool('DEMO_MODE'));
-        // this will throw an UnauthorizedException if we don't have a valid auth
-        $AuthResponse = $LoginController->getAuthResponse();
-        new LoginHelper($AuthResponse, $Session, (int) $App->Config->configArr['cookie_validity_time'])->login();
+    $requestUser = null;
+
+    if (
+        !in_array(basename($Request->getScriptName()), $nologinArr, true)
+        && !$Session->has('is_auth')
+    ) {
+        $page = basename($Request->getScriptName());
+        $accessKey = $Request->query->getString('access_key');
+
+        if (
+            $accessKey !== ''
+            && $Request->query->getString('mode') === 'view'
+            && in_array(
+                $page,
+                array_map(
+                    fn(EntityType $type): string => $type->toPage(),
+                    EntityType::cases(),
+                ),
+                true,
+            )
+        ) {
+            $requestUser = new AccessKeyVisitor(
+                new TeamFinder(
+                    $page,
+                    $accessKey,
+                ),
+                new AnonymousLoginValidator(
+                    (bool) $App->Config->configArr['anon_users'],
+                ),
+            )->getUser();
+        } elseif (
+            $accessKey !== ''
+            && $page === 'download.php'
+        ) {
+            $teamId = new AccessKeyDownloadValidator()->validate(
+                $accessKey,
+                $Request->query->getString('f'),
+            );
+
+            new AnonymousLoginValidator(
+                (bool) $App->Config->configArr['anon_users'],
+            )->validate($teamId);
+
+            $requestUser = new AnonymousUser(
+                $teamId,
+                Language::EnglishGB,
+            );
+        } else {
+            $context = new CookieLogin(
+                new Cookie(
+                    (int) $App->Config->configArr['cookie_validity_time'],
+                    new CookieToken(
+                        $Request->cookies->getString('token'),
+                    ),
+                ),
+                new UserLoginValidator(),
+                $Request->cookies->getInt('token_team'),
+            )->getContext();
+
+            new LoginHelper(
+                $context,
+                $Session,
+                (int) $App->Config->configArr['cookie_validity_time'],
+            )->login();
+        }
     }
-    $App->boot();
+
+    $App->boot($requestUser);
+
 
 } catch (UnauthorizedException $e) {
+    if (isset($App) && $Session->get('is_anon') === 1) {
+        // Boot with an explicit user to initialize data required by the error template.
+        $App->boot(new AnonymousUser(
+            $Session->get('team'),
+            Language::tryFrom($App->getLang()) ?? Language::EnglishGB,
+        ));
+
+        $Response = $App->getResponseFromException($e);
+        $Response->setStatusCode(Response::HTTP_FORBIDDEN);
+        $Response->send();
+        exit;
+    }
+
     // KICK USER TO LOGOUT PAGE THAT WILL REDIRECT TO LOGIN PAGE
     $cookieOptions = array(
         'expires' => time() + 30,
@@ -153,7 +248,23 @@ try {
         header('Location: /app/logout.php?keep_redirect=1');
     }
     exit;
+} catch (ForbiddenException $e) {
+    // a request refused for an authenticated user, e.g. while impersonating: the session stays valid
+    $Response = str_starts_with($Request->getPathInfo(), '/api/')
+        ? new JsonResponse(array(
+            'code' => $e->getHttpCode(),
+            'message' => $e->getMessage(),
+            'description' => $e->getDescription(),
+        ), $e->getHttpCode())
+        : $App->getResponseFromException($e);
+    $Response->send();
+    exit;
 } catch (Exception $e) {
     // if something went wrong here it should stop whatever is after
-    die($e->getMessage());
+    $Response = new Response();
+    $Response->setStatusCode(500);
+    $Response->setContent($e->getMessage());
+    $Response->headers->set('Content-Type', 'text/html; charset=UTF-8');
+    $Response->send();
+    exit;
 }

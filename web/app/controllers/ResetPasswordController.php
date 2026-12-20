@@ -14,9 +14,10 @@ namespace Elabftw\Elabftw;
 use Elabftw\AuditEvent\PasswordResetRequested;
 use Elabftw\Enums\Messages;
 use Elabftw\Exceptions\DatabaseErrorException;
-use Elabftw\Exceptions\IllegalActionException;
+use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Exceptions\ResourceNotFoundException;
+use Elabftw\Exceptions\UnauthorizedException;
 use Elabftw\Models\AuditLogs;
 use Elabftw\Models\Users\ExistingUser;
 use Elabftw\Services\Email;
@@ -33,6 +34,9 @@ use function nl2br;
 use function random_int;
 use function sleep;
 use function time;
+use function _;
+use function filter_var;
+use function sprintf;
 
 require_once dirname(__DIR__) . '/init.inc.php';
 
@@ -44,6 +48,13 @@ try {
         throw new ImproperActionException('This instance has disabled local authentication method, so passwords cannot be reset.');
     }
     $Email = new Email(
+        new SchemaVersionChecker(
+            (int) $App->Config->configArr['schema'],
+            new Migrations(
+                FsTools::getFs(dirname(__DIR__, 3) . '/src/sql'),
+                useBuildInfo: !Env::asBool('DEV_MODE'),
+            ),
+        ),
         new Mailer(Transport::fromDsn($App->Config->getDsn())),
         $App->Log,
         $App->Config->configArr['mail_from'],
@@ -93,8 +104,8 @@ try {
         ->subject('[eLabFTW] Password reset')
         ->from(new Address($App->Config->configArr['mail_from'], 'eLabFTW'))
         ->to(new Address($email, $Users->userData['fullname']))
-        ->html($htmlBody . nl2br($Email->footer))
-        ->text($textBody . $Email->footer);
+        ->html($htmlBody . nl2br($Email->footer['html']))
+        ->text($textBody . $Email->footer['plain']);
         $Email->send($message);
 
         // keep a trace of the request
@@ -107,21 +118,44 @@ try {
 
     // PART 2: update the password
     if ($App->Request->request->has('password')) {
-        // verify the key received is valid
-        // we get the Users object from the email encrypted in the key
-        $Users = $ResetPasswordKey->validate($App->Request->request->getString('key'));
-        // Replace new password in database
-        // make sure the new password is not the same as the old one
-        // but only if we're in a required reset process
+        $Users = $ResetPasswordKey->validate(
+            $App->Request->request->getString('key'),
+        );
+
         if ($App->Session->has('renew_password_required')) {
-            $Users->requireResetPassword($App->Request->request->getString('password'));
+            if (
+                !$App->Session->has('auth_userid')
+                || $Users->getUserid()
+                    !== (int) $App->Session->get('auth_userid')
+            ) {
+                throw new UnauthorizedException();
+            }
+
+            $Users->requireResetPassword(
+                $App->Request->request->getString('password'),
+            );
+
             $App->Session->remove('renew_password_required');
+            $App->Session->set(
+                'password_renewal_completed',
+                true,
+            );
+
+            $Response = new RedirectResponse(
+                '/app/controllers/LoginController.php?action=password_renewal',
+            );
         } else {
-            $Users->resetPassword($App->Request->request->getString('password'));
+            $Users->resetPassword(
+                $App->Request->request->getString('password'),
+            );
+
+            $App->Session->getFlashBag()->add(
+                'ok',
+                _('New password inserted. You can now login.'),
+            );
         }
-        $App->Session->getFlashBag()->add('ok', _('New password inserted. You can now login.'));
     }
-} catch (IllegalActionException $e) {
+} catch (ForbiddenException $e) {
     $App->Log->notice('', array(array('userid' => $App->Session->get('userid')), array('IllegalAction', $e)));
     $App->Session->getFlashBag()->add('ko', Messages::InsufficientPermissions->toHuman());
 } catch (ImproperActionException $e) {

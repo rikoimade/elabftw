@@ -9,10 +9,12 @@ import { Metadata } from './Metadata.class';
 import JSONEditor from 'jsoneditor';
 import $ from 'jquery';
 import i18next from './i18n';
-import { askFileName, ensureTogglableSectionIsOpen, reloadElements } from './misc';
-import { Action, Entity, FileType, Model } from './interfaces';
+import { askFileName, reloadElements } from './misc';
+import { showTab } from './tabbed-sections';
+import { Action, FileType, Model } from './interfaces';
+import type { Entity } from './interfaces';
 import { ApiC } from './api';
-import { ValidMetadata } from './metadataInterfaces';
+import type { ValidMetadata } from './metadataInterfaces';
 import { notify } from './notify';
 
 // This class is named helper because the jsoneditor lib already exports JSONEditor
@@ -86,7 +88,7 @@ export default class JsonEditorHelper {
       })
       .then(json => {
         this.editor.set(json);
-        ensureTogglableSectionIsOpen('jsonEditorIcon', 'jsonEditorDiv');
+        showTab('json', { scroll: true });
       })
       .catch(e => {
         if (e instanceof SyntaxError) {

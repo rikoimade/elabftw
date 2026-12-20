@@ -12,10 +12,9 @@ declare(strict_types=1);
 
 namespace Elabftw\Hash;
 
+use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\HashInterface;
 use Override;
-
-use function hash;
 
 abstract class AbstractHash implements HashInterface
 {
@@ -35,20 +34,20 @@ abstract class AbstractHash implements HashInterface
     }
 
     #[Override]
-    public function getAlgo(): ?string
+    public function getSafeHash(): string
+    {
+        $hash = $this->getHash();
+        if ($hash === null) {
+            throw new ImproperActionException('Could not get hash');
+        }
+        return $hash;
+    }
+
+    #[Override]
+    public function getAlgo(): string
     {
         return self::HASH_ALGORITHM;
     }
 
-    abstract protected function getContent(): string;
-
-    protected function compute(): ?string
-    {
-        if ($this->canCompute()) {
-            return hash(self::HASH_ALGORITHM, $this->getContent());
-        }
-        return null;
-    }
-
-    abstract protected function canCompute(): bool;
+    abstract protected function compute(): ?string;
 }

@@ -1,0 +1,166 @@
+/**
+ * @author Nicolas CARPi / Deltablot
+ * @copyright 2026 Nicolas CARPi
+ * @see https://www.elabftw.net Official website
+ * @license AGPL-3.0
+ * @package elabftw
+ */
+
+@use './variables' as *;
+
+.btn {
+  /* make the text of buttons in bold to increase readability */
+  font-weight: bold;
+
+  &:hover {
+    box-shadow: 0 4px 10px rgb(0 0 0 / 0.12);
+  }
+}
+
+.btn-dropdown-item {
+  font-weight: 400;
+  line-height: normal;
+}
+
+.btn-primary {
+  background-color: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+
+  :is(.fas, .far, .fa) { color: var(--primary-fg); }
+
+  &:hover {
+    background-color: var(--mainbackground);
+    border-color: var(--primary);
+    color: var(--strongest);
+
+    :is(.fas, .far, .fa) { color: var(--strongest); }
+  }
+
+  &:disabled,
+  &.disabled {
+    background-color: var(--primary);
+    color: var(--primary-fg);
+  }
+
+  &:active,
+  &:focus {
+    background-color: var(--primary) !important; /* for Active, it doesn't override without !imp */
+    color: var(--primary-fg) !important;
+
+    :is(.fas, .far, .fa) { color: var(--primary-fg) !important; }
+  }
+}
+
+.btn-secondary {
+  :is(.fas, .far, .fa) { color: var(--chrome-fg); }
+
+  &:hover {
+    background-color: var(--mainbackground);
+    border-color: var(--strongest);
+    color: var(--strongest);
+
+    :is(.fas, .far, .fa) { color: var(--strongest); }
+  }
+}
+
+.btn-ghost {
+  border: 1px solid var(--secondary);
+  color: var(--secondary);
+
+  &:hover {
+    background-color: var(--thirdlevel);
+    border-color: var(--strongest);
+    color: var(--chrome-fg);
+
+    :is(.fas, .far, .fa) {
+      color: var(--chrome-fg);
+    }
+  }
+}
+
+// for when you are on dark bg like header
+.btn-ghost-chrome-inverted {
+  border: 1px solid $mainbackground;
+  color: $white;
+
+  :is(.fas, .far, .fa) {
+    color: $white;
+  }
+
+  &:hover {
+    background-color: $mainbackground;
+    color: $strongest;
+
+    :is(.fas, .far, .fa) {
+      color: $strongest;
+    }
+  }
+}
+
+.btn-transparent {
+  border: 1px solid var(--mainbackground);
+  color: var(--secondary);
+
+  &:hover {
+    border-color: var(--strongest);
+    box-shadow: 0 4px 10px rgb(0 0 0 / 0.12);
+    color: var(--strongest);
+
+    :is(.fas, .far, .fa) {
+      color: var(--strongest);
+    }
+  }
+}
+
+.btn-danger {
+  background-color: var(--lightred);
+  border: 1px solid var(--dangerred);
+  color: var(--darkred);
+
+  :is(.fas, .far, .fa) {
+    color: var(--medium);
+  }
+
+  &:hover {
+    background-color: var(--dangerred);
+    border-color: var(--dangerred);
+    color: var(--chrome-fg);
+
+    :is(.fas, .far, .fa) {
+      color: var(--chrome-fg);
+    }
+  }
+}
+
+.btn-danger-ghost {
+  border: 1px solid var(--dangerred);
+  color: var(--dangerred);
+
+  :is(.fas, .far, .fa) {
+    color: var(--dangerred);
+  }
+
+  &:hover {
+    background-color: var(--dangerred);
+    border-color: var(--dangerred);
+    color: var(--chrome-fg);
+
+    :is(.fas, .far, .fa) {
+      color: var(--chrome-fg);
+    }
+  }
+}
+
+.btn-neutral {
+  background-color: var(--firstlevel);
+  border: 1px solid var(--superlight);
+  color: var(--medium);
+
+  &:hover,
+  &:active,
+  &:focus {
+    background-color: var(--firstlevel);
+    color: var(--mediumstrong);
+  }
+}

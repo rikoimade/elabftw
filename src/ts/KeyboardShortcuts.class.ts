@@ -5,11 +5,11 @@
  * @license AGPL-3.0
  * @package elabftw
  */
-import Todolist from './Todolist.class';
 import { ApiC } from './api';
 import { EntityType } from './interfaces';
-import FavTag from './FavTag.class';
 import { assignKey } from './keymaster';
+import { getEntityTypeFromPage } from './misc';
+import { revealSidebarPanel } from './sidebar-navigation';
 
 export class KeyboardShortcuts {
 
@@ -30,17 +30,17 @@ export class KeyboardShortcuts {
   }
 
   init() {
-    // CREATE EXPERIMENT or DATABASE item with shortcut
+    // CREATE EXPERIMENT, RESOURCE or TEMPLATES with shortcut
     assignKey(this.create, () => {
+      const entityType = getEntityTypeFromPage(document.location);
+      if (entityType === EntityType.Other) {
+        return;
+      }
       // add current tags in there too
       const urlParams = new URLSearchParams(document.location.search);
       const tags = urlParams.getAll('tags[]');
       // use default template
       const params = {category_id: 0, tags: tags};
-      let entityType = EntityType.Experiment;
-      if (document.location.pathname === '/database.php') {
-        entityType = EntityType.Item;
-      }
       ApiC.post2location(entityType, params).then(id => {
         window.location.href = `?mode=edit&id=${id}`;
       });
@@ -58,11 +58,17 @@ export class KeyboardShortcuts {
       window.location.href = `?mode=edit&id=${id}`;
     });
 
-    // TODOLIST TOGGLE
-    assignKey(this.todo, () => (new Todolist()).toggle());
+    // REVEAL TODOLIST
+    assignKey(this.todo, (event: Event) => {
+      event.preventDefault();
+      revealSidebarPanel('todolistPanel');
+    });
 
-    // FAVORITE TAGS TOGGLE
-    assignKey(this.favorite, () => (new FavTag()).toggle());
+    // REVEAL FAVORITE TAGS
+    assignKey(this.favorite, (event: Event) => {
+      event.preventDefault();
+      revealSidebarPanel('favtagsPanel');
+    });
 
     // SEARCH BAR FOCUS
     assignKey(this.search, (event: Event) => {

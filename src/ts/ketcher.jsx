@@ -7,6 +7,8 @@
  */
 import { Editor } from 'ketcher-react';
 import 'ketcher-react/dist/index.css';
+import { initChemAttachments } from './chem-attachments';
+import { initChemReactions } from './chem-reactions';
 
 /**
  * The structServiceProvider is remote but using a proxied server on eLab main URL
@@ -14,18 +16,23 @@ import 'ketcher-react/dist/index.css';
  * or webpack has issue with including a working wasm or something. So for now the best approach is to require a separate Indigo service
  * but eventually, using the wasm standalone could be a good solution.
 */
-import { RemoteStructServiceProvider } from 'ketcher-core';
-const structServiceProvider = new RemoteStructServiceProvider(
-  '/indigo/v2',
-);
+
+import { StandaloneStructServiceProvider } from 'ketcher-standalone';
+
+const structServiceProvider = new StandaloneStructServiceProvider();
 
 const KetcherEditor = () => {
   return (
     <div className="ketcher-editor-container">
       <Editor
-        staticResourcesUrl={JSON.stringify('/')}
+        staticResourcesUrl=""
         structServiceProvider={structServiceProvider}
-        onInit={(ketcher) => {window.ketcher = ketcher;}}
+        errorHandler={(message) => { console.error('Ketcher error:', message); }}
+        onInit={(ketcher) => {
+          window.ketcher = ketcher;
+          initChemAttachments(ketcher);
+          initChemReactions(ketcher);
+        }}
       />
     </div>
   );

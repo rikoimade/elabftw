@@ -20,6 +20,10 @@ use Elabftw\Models\Users\Users;
 use Override;
 use PDO;
 
+use function array_map;
+use function implode;
+use function sprintf;
+
 /**
  * Request action for users
  */
@@ -33,6 +37,7 @@ final class UserRequestActions extends AbstractRest
     #[Override]
     public function readAll(?QueryParamsInterface $queryParams = null): array
     {
+        $this->requester->isSelfOrExplode();
         $tables = array(
             array(
                 'page' => EntityType::Experiments->toPage(),
@@ -62,7 +67,7 @@ final class UserRequestActions extends AbstractRest
         $req = $this->Db->prepare($sql);
         $req->bindParam(':userid', $this->requester->userData['userid'], PDO::PARAM_INT);
         $req->bindValue(':state', State::Normal->value, PDO::PARAM_INT);
-        $req->execute();
+        $this->Db->execute($req);
         return $req->fetchAll();
     }
 

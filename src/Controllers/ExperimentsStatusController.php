@@ -15,6 +15,8 @@ namespace Elabftw\Controllers;
 use Elabftw\Models\ExperimentsStatus;
 use Override;
 
+use function _;
+
 /**
  * For experiments-status.php
  */
@@ -29,7 +31,7 @@ final class ExperimentsStatusController extends AbstractStatusController
     #[Override]
     protected function getPageTitle(): string
     {
-        return _('Experiments status');
+        return _('Experiment status');
     }
 
     #[Override]

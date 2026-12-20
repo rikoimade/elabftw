@@ -15,12 +15,16 @@ namespace Elabftw\Commands;
 use Elabftw\Elabftw\Db;
 use Elabftw\Elabftw\Env;
 use Elabftw\Elabftw\FsTools;
+use Elabftw\Elabftw\LocalPassword;
+use Elabftw\Elabftw\Migrations;
 use Elabftw\Elabftw\Sql;
-use Elabftw\Elabftw\Tools;
+use Elabftw\Enums\PasswordComplexity;
+use Elabftw\Hash\LocalPasswordHash;
 use Elabftw\Models\ApiKeys;
+use Elabftw\Models\Branding;
 use Elabftw\Models\Teams;
 use Elabftw\Models\Users\Users;
-use Elabftw\Params\UserParams;
+use Elabftw\Services\PasswordValidator;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -29,8 +33,11 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Override;
 use Symfony\Component\Console\Helper\QuestionHelper;
 use Symfony\Component\Console\Question\Question;
+use Symfony\Component\String\ByteString;
 
 use function dirname;
+use function sprintf;
+use function implode;
 
 /**
  * Import database structure
@@ -60,7 +67,7 @@ final class Install extends Command
         $req = $Db->q('SELECT COUNT(*) AS cnt FROM information_schema.tables WHERE table_schema = "' . Env::asString('DB_NAME') . '"');
         $res = $req->fetch();
         if ((int) $res['cnt'] > 1 && !$input->getOption('reset')) {
-            $output->writeln('<info>→ Database structure already present. Skipping initialization.</info>');
+            $output->writeln('<info>→ Database structure already present. Skipping initialization. Use "-r" to override.</info>');
             return Command::SUCCESS;
         }
 
@@ -90,26 +97,37 @@ final class Install extends Command
 
         $output->writeln('<info>→ Initializing MySQL database...</info>');
         $sqlFs = FsTools::getFs(dirname(__DIR__) . '/sql');
-        (new Sql($sqlFs))->execFile('structure.sql');
+        (new Sql($sqlFs, $output))->execFile('structure.sql');
+        (new Migrations($sqlFs, useBuildInfo: !Env::asBool('DEV_MODE')))->markAllAvailableAsApplied();
         $output->writeln('<info>✓ Installation successful! Now creating the first team...</info>');
         // now create the default team
-        $Teams = new Teams(new Users(), bypassWritePermission: true);
+        $Teams = new Teams(new Users());
         $Teams->create($input->getOption('team') ?? 'Default team');
+        $output->writeln('<info>✓ Team created successfully. Now populating branding table...</info>');
+        new Branding(true)->populate();
+
         if ($input->getOption('email')) {
             $output->writeln('<info>→ Creating Sysadmin user...</info>');
+            $cleartextPassword = $this->getPassword($input, $output);
+            $LocalPassword = new LocalPassword(
+                // this a Sysadmin password, force strong and long
+                new PasswordValidator(24, PasswordComplexity::Strong, $cleartextPassword),
+                new LocalPasswordHash($cleartextPassword),
+            );
+
             $Users = new Users();
             $Users->createOne(
                 (string) $input->getOption('email'),
                 array(1),
+                $LocalPassword,
                 (string) $input->getOption('firstname'),
                 (string) $input->getOption('lastname'),
-                $this->getPassword($input, $output),
             );
             $Sysadmin = new Users(1, 1);
             $ApiKeys = new ApiKeys($Sysadmin);
             $ApiKeys->create('Sysadmin key', 1);
             $output->writeln('<info>✓ Sysadmin account successfully created.</info>');
-            $output->writeln(sprintf('<info>→ Sysadmin API key: %d-%s</info>', $ApiKeys->keyId, $ApiKeys->key));
+            $output->writeln(sprintf('<info>→ Sysadmin API key: %s</info>', $ApiKeys->key));
         } else {
             $output->writeln('<info>→ Register your Sysadmin account here: ' . Env::asUrl('SITE_URL') . '/register.php</info>');
         }
@@ -120,20 +138,24 @@ final class Install extends Command
     private function getPassword(InputInterface $input, OutputInterface $output): string
     {
         if ($input->getOption('password')) {
-            return $this->hashPassword($input->getOption('password'));
+            return $input->getOption('password');
         }
         if ($input->getOption('ask-password')) {
             /** @var QuestionHelper */
             $helper = $this->getHelper('question');
             $question = new Question('[?] Enter password: ', false);
-            $password = $helper->ask($input, $output, $question);
-            return $this->hashPassword($password);
+            return $helper->ask($input, $output, $question);
         }
-        return $this->hashPassword(Tools::getUuidv4());
+        return $this->generateStrongPassword();
     }
 
-    private function hashPassword(string $password): string
+    private function generateStrongPassword(): string
     {
-        return new UserParams('password', $password)->getStringContent();
+        return implode('', array(
+            ByteString::fromRandom(6, 'abcdefghijklmnopqrstuvwxyz'),
+            ByteString::fromRandom(6, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'),
+            ByteString::fromRandom(6, '0123456789'),
+            ByteString::fromRandom(6, '!#$%&()*+,-./:;<=>?@[]^_{|}~'),
+        ));
     }
 }

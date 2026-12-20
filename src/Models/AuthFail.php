@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 namespace Elabftw\Models;
 
+use Elabftw\Auth\DeviceToken;
+use Elabftw\Auth\DeviceTokenValidator;
 use Elabftw\Elabftw\Db;
 use PDO;
 
@@ -32,6 +34,7 @@ final class AuthFail
      */
     public function register(): bool
     {
+        $this->validateDeviceToken();
         $this->create();
         if ($this->deviceToken === null) {
             return $this->countAndLockUser();
@@ -51,8 +54,23 @@ final class AuthFail
     {
         $sql = 'SELECT COUNT(id) FROM lockout_devices WHERE locked_at > (NOW() - INTERVAL 1 HOUR)';
         $req = $this->Db->prepare($sql);
-        $req->execute();
+        $this->Db->execute($req);
         return (int) $req->fetchColumn();
+    }
+
+    private function validateDeviceToken(): void
+    {
+        if ($this->deviceToken === null) {
+            return;
+        }
+        $validator = new DeviceTokenValidator(
+            DeviceToken::getConfig(),
+            $this->deviceToken,
+            $this->userid,
+        );
+        if (!$validator->validate()) {
+            $this->deviceToken = null;
+        }
     }
 
     /**
@@ -82,7 +100,7 @@ final class AuthFail
         $sql = 'INSERT INTO lockout_devices (device_token) VALUES (:device_token)';
         $req = $this->Db->prepare($sql);
         $req->bindParam(':device_token', $this->deviceToken);
-        return $req->execute();
+        return $this->Db->execute($req);
     }
 
     /**
@@ -94,7 +112,7 @@ final class AuthFail
         $req = $this->Db->prepare($sql);
         $req->bindParam(':users_id', $this->userid, PDO::PARAM_INT);
         $req->bindParam(':device_token', $this->deviceToken);
-        return $req->execute();
+        return $this->Db->execute($req);
     }
 
     /**
@@ -105,7 +123,7 @@ final class AuthFail
         $sql = 'SELECT COUNT(id) FROM authfail WHERE device_token = :device_token AND attempt_time > (NOW() - INTERVAL 1 HOUR)';
         $req = $this->Db->prepare($sql);
         $req->bindParam(':device_token', $this->deviceToken);
-        $req->execute();
+        $this->Db->execute($req);
         return (int) $req->fetchColumn();
     }
 
@@ -117,7 +135,7 @@ final class AuthFail
         $sql = 'SELECT COUNT(id) FROM authfail WHERE users_id = :users_id AND attempt_time > (NOW() - INTERVAL 1 HOUR)';
         $req = $this->Db->prepare($sql);
         $req->bindParam(':users_id', $this->userid, PDO::PARAM_INT);
-        $req->execute();
+        $this->Db->execute($req);
         return (int) $req->fetchColumn();
     }
 

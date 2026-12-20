@@ -9,7 +9,6 @@ import tinymce from 'tinymce/tinymce';
 import { Editor } from 'tinymce/tinymce';
 import { DateTime } from 'luxon';
 import i18next from './i18n';
-import type { DropzoneFile } from 'dropzone';
 import 'tinymce/models/dom';
 import 'tinymce/icons/default';
 import 'tinymce/themes/silver';
@@ -49,6 +48,7 @@ import '../js/tinymce-langs/es_ES.js';
 import '../js/tinymce-langs/et_EE.js';
 import '../js/tinymce-langs/fi_FI.js';
 import '../js/tinymce-langs/fr_FR.js';
+import '../js/tinymce-langs/hr_HR.js';
 import '../js/tinymce-langs/id_ID.js';
 import '../js/tinymce-langs/it_IT.js';
 import '../js/tinymce-langs/ja_JP.js';
@@ -60,16 +60,21 @@ import '../js/tinymce-langs/pt_PT.js';
 import '../js/tinymce-langs/ru_RU.js';
 import '../js/tinymce-langs/sk_SK.js';
 import '../js/tinymce-langs/sl_SI.js';
+import '../js/tinymce-langs/sv_SE.js';
+import '../js/tinymce-langs/uk_UA.js';
 import '../js/tinymce-langs/uz_UZ.js';
 import '../js/tinymce-langs/zh_CN.js';
+import '../js/tinymce-langs/zh_TW.js';
 import '../js/tinymce-plugins/mention/plugin.js';
 import { EntityType, Model } from './interfaces';
 import { reloadElements, escapeExtendedQuery, updateEntityBody, getNewIdFromPostRequest } from './misc';
 import { ApiC } from './api';
 import { isSortable } from './TableSorting.class';
-import { MathJaxObject } from 'mathjax-full/js/components/startup';
+import type { MathJaxObject } from '@mathjax/src/js/components/startup.js';
 declare const MathJax: MathJaxObject;
 import { entity } from './getEntity';
+import { isDarkTheme } from './theme';
+import { getClipboardImages, getPastedImageName, getUploadUrl, uploadFileToEntity } from './pasteImage';
 
 // AUTOSAVE
 const doneTypingInterval = 7000;  // time in ms between end of typing and save
@@ -125,28 +130,17 @@ const tinymceEditImage = {
 // see issue about adding an interface for this object: https://github.com/tinymce/tinymce/issues/7982
 interface TinyMCEBlobInfo {
   blob(): Blob;
-  name(): string;
+  filename(): string;
 }
 
 /**
  * This function handles image uploads dropped in the editor or uploaded with the Image plugin
  */
 const imagesUploadHandler = (blobInfo: TinyMCEBlobInfo) => new Promise((resolve, reject) => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const dropzoneEl = document.getElementById('elabftw-dropzone') as any;
-  const dropZone = dropzoneEl.dropzone;
-  // when a file is added to dropZone (and uploaded), hook into the "complete" event
-  // and reload uploadsDiv so we can grab the image url to replace the blob in the editor
-  dropZone.on('complete', () => {
-    if (dropZone.getUploadingFiles().length === 0 && dropZone.getQueuedFiles().length === 0) {
-      reloadElements(['uploadsDiv']).then(() => {
-        resolve(document.getElementById('last-uploaded-link').dataset.url);
-      });
-    }
-  });
   // Edgecase for editing an image using tinymce ImageTools
   // Check if it was selected. This is set by an event hook below
-  if (tinymceEditImage.selected === true) {
+  // uploadId is only set when the selected image is an existing upload
+  if (tinymceEditImage.selected === true && tinymceEditImage.uploadId !== 0) {
     // Note: confirm will trigger the SelectionChange event hook below again
     if (confirm(i18next.t('replace-edited-file'))) {
       const formData = new FormData();
@@ -167,7 +161,7 @@ const imagesUploadHandler = (blobInfo: TinyMCEBlobInfo) => new Promise((resolve,
         // fetch info about the newly created upload
         return ApiC.getJson(`${entity.type}/${entity.id}/${Model.Upload}/${newId}`);
       }).then(json => {
-        resolve(`app/download.php?f=${json.long_name}&storage=${json.storage}`);
+        resolve(getUploadUrl(json));
         // save here because using the old real_name will not return anything from the db (status is archived now)
         updateEntityBody();
         reloadElements(['uploadsDiv']);
@@ -178,26 +172,36 @@ const imagesUploadHandler = (blobInfo: TinyMCEBlobInfo) => new Promise((resolve,
       tinymce.activeEditor.undoManager.undo();
       reject('Action cancelled');
     }
-  // If the blob has no filename, ask for one. (Firefox edgecase: Embedded image in Data URL)
-  } else if (typeof blobInfo.name() === 'undefined') {
-    const filename = prompt('Enter filename with extension e.g. .jpeg');
-    if (typeof filename !== 'undefined' && filename !== null) {
-      const file = new File([blobInfo.blob()], filename, { lastModified: new Date().getTime(), type: blobInfo.blob().type }) as DropzoneFile;
-      dropZone.addFile(file);
-    } else {
-      // Just disregard the edit if the name prompt is cancelled
-      tinymce.activeEditor.undoManager.undo();
-      reject('Action cancelled');
-    }
   } else {
-    dropZone.addFile(blobInfo.blob());
+    // tinymce names pasted/dropped images "mceclip0.png" (images_reuse_filename is off) and data uri images "blobid...", so give them a meaningful name
+    const blob = blobInfo.blob();
+    const filename = /^(mceclip|blobid)/.test(blobInfo.filename()) ? getPastedImageName(blob.type) : blobInfo.filename();
+    // tinymce shows its own error notification on reject, so don't show the api one too
+    uploadFileToEntity(blob, filename, false).then(url => {
+      resolve(url);
+      // tinymce swaps the blob src for the url once this promise resolves: save after that so the upload is referenced in the body
+      window.setTimeout(() => updateEntityBody(), 0);
+    }).catch(error => reject({ message: error.message, remove: true }));
   }
 });
+
+// a tiled, faint background telling the user they are editing a template and not a real entry
+// the label comes from the server so it is translated; empty string if the editor has no watermark
+export function getEditorWatermark(): string {
+  const label = document.getElementById('entityBodyEditorDiv')?.dataset.watermark;
+  if (!label) {
+    return '';
+  }
+  const escaped = label.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  // mid gray at low opacity reads on both light and dark themes
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='360' height='240'><text x='180' y='120' text-anchor='middle' dominant-baseline='middle' transform='rotate(-30 180 120)' font-family='sans-serif' font-size='48' font-weight='bold' letter-spacing='4' fill='#888' fill-opacity='0.15'>${escaped.toUpperCase()}</text></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
 
 // options for tinymce to pass to tinymce.init()
 export function getTinymceBaseConfig(page: string): object {
   let plugins = 'accordion advlist anchor autolink autoresize table searchreplace code fullscreen insertdatetime charmap lists save image media link pagebreak codesample template mention visualblocks visualchars emoticons preview';
-  let toolbar1 = 'custom-save preview | undo redo | styles fontsize bold italic underline strikethrough | alignleft aligncenter alignright alignjustify | superscript subscript | bullist numlist outdent indent | forecolor backcolor | charmap emoticons adddate | codesample | link | sort-table';
+  let toolbar1 = 'preview | undo redo | styles fontsize bold italic underline strikethrough | alignleft aligncenter alignright alignjustify | superscript subscript | bullist numlist outdent indent | forecolor backcolor | charmap emoticons adddate | codesample | link | sort-table';
   let removedMenuItems = 'newdocument, image, anchor';
   let fileMenuItems = 'preview | print';
   if (page === 'edit') {
@@ -209,10 +213,27 @@ export function getTinymceBaseConfig(page: string): object {
     removedMenuItems = 'newdocument, anchor';
   }
 
-  const isDark = document.documentElement.classList.contains('dark-mode');
+  const isDark = isDarkTheme();
+  const templateEndpoint = (entity.type === EntityType.Experiment || entity.type === EntityType.Template)
+    ? EntityType.Template
+    : EntityType.ItemType;
+  const entityToolbar = document.getElementById('entityToolbar') as HTMLElement;
+  let isToolbarSticky = false;
+  if (entityToolbar) {
+    document.documentElement.style.setProperty('--toolbar-height', `${entityToolbar.offsetHeight ?? 0}px`);
+    isToolbarSticky = true;
+  }
+
+  // prevent autoresize from collapsing an empty editor while allowing editors with content to shrink
+  const bodyArea = document.getElementById('body_area') as HTMLTextAreaElement | null;
+  const minHeight = page === 'edit' && !bodyArea?.value.trim() ? 500 : 100;
+  const primaryColor = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
+  const watermark = page === 'edit' ? getEditorWatermark() : '';
 
   return {
     selector: '.mceditable',
+    // content written in sysconfig (e.g. mass email) is displayed outside of this instance: keep absolute urls
+    ...(page === 'sysconfig' ? { relative_urls: false, remove_script_host: false } : {}),
     table_default_styles: {
       'min-width':'25%',
     },
@@ -222,11 +243,47 @@ export function getTinymceBaseConfig(page: string): object {
     // location of the skin directory
     skin_url: isDark ? '/assets/tinymce_skins_dark' : '/assets/tinymce_skins',
     skin: isDark ? 'oxide-dark' : 'oxide',
-    content_css: isDark ? ['/assets/tinymce_skins/content/dark/content.min.css', '/assets/tinymce_content.min.css'] : ['/assets/tinymce_content.min.css'],
+    content_css: isDark ? ['/assets/tinymce_content_dark.min.css', '/assets/tinymce_content.min.css'] : ['/assets/tinymce_content.min.css'],
+    // Prevent inserted images from overflowing the editor. See #5050.
+    // Also make nested accordions readable in edit mode and left border toggle on click
+    content_style: `
+  :root { --accordion-primary: ${primaryColor}; }
+  img { max-width: 100%; height: auto; }
+  .mce-accordion {
+    --accordion-border-tint: 100%;
+    border: 0;
+    border-inline-start: 3px solid color-mix(in srgb, var(--accordion-primary) var(--accordion-border-tint), transparent);
+    padding-inline-start: 0.75rem;
+    position: relative;
+  }
+  .mce-accordion::before {
+    content: '';
+    cursor: pointer;
+    inset-block: 0;
+    inset-inline-start: -3px;
+    position: absolute;
+    width: 10px;
+    z-index: 1;
+  }
+  .mce-accordion > summary {
+    cursor: pointer;
+    font-weight: bold;
+    padding-block: 0.25rem;
+  }
+  .mce-accordion .mce-accordion {
+    --accordion-border-tint: 75%;
+    margin-inline-start: 1rem;
+  }
+  .mce-accordion .mce-accordion .mce-accordion {
+    --accordion-border-tint: 30%;
+  }
+  ${watermark ? `body { background-image: ${watermark}; background-repeat: repeat; }` : ''}
+`,
     emoticons_database_url: 'assets/tinymce_emojis.js',
     // remove the "Upgrade" button
     promotion: false,
     autoresize_bottom_margin: 50,
+    min_height: minHeight,
     // autoresize plugin will disallow manually resizing, but setting resize to true will make the scrollbar disappear
     //resize: true,
     plugins: plugins,
@@ -245,7 +302,8 @@ export function getTinymceBaseConfig(page: string): object {
     // use undocumented callback function to asynchronously get the templates
     // see https://github.com/tinymce/tinymce/issues/5637#issuecomment-624982699
     templates: (callback): void => {
-      ApiC.getJson(`${EntityType.Template}`).then(json => {
+      // add full param to get the body
+      ApiC.getJson(`${templateEndpoint}?full=1`).then(json => {
         const res = [];
         json.forEach(tpl => {
           res.push({'title': tpl.title, 'description': '', 'content': tpl.body});
@@ -253,7 +311,6 @@ export function getTinymceBaseConfig(page: string): object {
         callback(res);
       });
     },
-    contextmenu: false,
     paste_data_images: Boolean(page === 'edit'),
     // use the preprocessing function on paste event to fix the bgcolor attribute from libreoffice into proper background-color style
     paste_preprocess: function(plugin, args) {
@@ -278,6 +335,7 @@ export function getTinymceBaseConfig(page: string): object {
       {text: 'Makefile', value: 'makefile'},
       {text: 'Matlab', value: 'matlab'},
       {text: 'Perl', value: 'perl'},
+      {text: 'PHP', value: 'php'},
       {text: 'Python', value: 'python'},
       {text: 'R', value: 'r'},
       {text: 'Ruby', value: 'ruby'},
@@ -307,31 +365,32 @@ export function getTinymceBaseConfig(page: string): object {
           return;
         }
         // grab experiments and items
-        const expjson = ApiC.getJson(`${EntityType.Experiment}?limit=12&scope=3&fastq=${query}`);
-        const itemjson = ApiC.getJson(`${EntityType.Item}?limit=12&scope=3&fastq=${query}`);
+        const expjson = ApiC.getJson(EntityType.Experiment, { limit: 12, scope: 3, fastq: query });
+        const itemjson = ApiC.getJson(EntityType.Item, { limit: 12, scope: 3, fastq: query });
         // and merge them into one
         Promise.all([expjson, itemjson]).then(values => {
           process(values[0].concat(values[1]));
         });
       },
       insert: function(selected): string {
-        if (selected.type === 'items') {
-          ApiC.post(`${entity.type}/${entity.id}/items_links/${selected.id}`)
-            .then(() => reloadElements(['linksDiv']));
-        }
-        if (selected.type === 'experiments' && (entity.type === EntityType.Experiment || entity.type === EntityType.Item)) {
-          ApiC.post(`${entity.type}/${entity.id}/experiments_links/${selected.id}`)
-            .then(() => reloadElements(['linksExpDiv']));
-        }
+        const endpoint = selected.type === 'items' ? 'items_links' : 'experiments_links';
+        ApiC.post(`${entity.type}/${entity.id}/${endpoint}/${selected.id}`)
+          .then(() => reloadElements(['linksDiv']));
         const category = selected.category_title ? `${selected.category_title} - `: '';
-        return `<span><a href='${selected.page}?mode=view&id=${selected.id}'>${category}${selected.title}</a></span>`;
+        const span = document.createElement('span');
+        const link = document.createElement('a');
+        const page = selected.type === EntityType.Item ? 'database.php' : 'experiments.php';
+        link.setAttribute('href', `${page}?mode=view&id=${encodeURIComponent(selected.id)}`);
+        link.textContent = `${category}${selected.title}`;
+        span.append(link);
+        return span.outerHTML;
       },
     },
     mobile: {
       plugins: [ 'autolink', 'image', 'link', 'lists', 'save', 'table', 'mention' ],
     },
     // use a custom function for the save button in toolbar
-    save_onsavecallback: (): Promise<void> => updateEntityBody(),
+    save_onsavecallback: (): Promise<void> => updateEntityBody(false),
     // keyboard shortcut to insert today's date at cursor in editor
     menu: {
       file: { title: 'File', items: fileMenuItems },
@@ -339,6 +398,13 @@ export function getTinymceBaseConfig(page: string): object {
     setup: (editor: Editor): void => {
       // holds the timer setTimeout function
       let typingTimer;
+      // Toggle an accordion when clicking its left border.
+      editor.on('click', event => {
+        const accordion = event.target as HTMLDetailsElement;
+        if (accordion.matches('details.mce-accordion')) {
+          accordion.open = !accordion.open;
+        }
+      });
       // use event SkinLoaded instead of init so we're sure skinNode is present
       editor.on('SkinLoaded', () => {
         // prevent skin.min.css from changing appearance of .mce-preview-body element
@@ -357,9 +423,31 @@ export function getTinymceBaseConfig(page: string): object {
       // set default line height to 1 (is 1.4 for some reason)
       editor.on('init', () => {
         // doing this will give focus to the editor, which is OK for entities but on admin page it's not wanted, so avoid it
+        // init ends after the page is usable: do not take the focus from what the user already focused
         if (page !== 'admin' && page !== 'sysconfig') {
-          editor.execCommand('lineheight', false, '1');
+          editor.execCommand('lineheight', false, '1', { skip_focus: document.activeElement !== document.body });
         }
+        // recalculate after the initial layout to avoid an oversized editor. See #7301.
+        // a layout change must not move the focus into the editor
+        if (page === 'edit' && editor.plugins.autoresize) {
+          window.requestAnimationFrame(() => editor.execCommand('mceAutoResize', false, undefined, { skip_focus: true }));
+        }
+      });
+      // Take over image pastes: when the clipboard also has html (e.g. "Copy Image" in a browser), tinymce
+      // would insert the remote url (blocked by CSP, so a broken image) instead of the image data
+      editor.on('paste', (event: ClipboardEvent) => {
+        const images = page === 'edit' ? getClipboardImages(event.clipboardData) : [];
+        if (images.length === 0) {
+          return;
+        }
+        event.preventDefault();
+        images.forEach(image => {
+          const name = getPastedImageName(image.type);
+          uploadFileToEntity(image, name).then(url => {
+            editor.insertContent(`<img src="${url}" alt="${name}" />`);
+            updateEntityBody();
+          });
+        });
       });
       // Hook into the blur event - Finalize potential changes to images if user clicks outside of editor
       editor.on('blur', () => {
@@ -410,13 +498,6 @@ export function getTinymceBaseConfig(page: string): object {
         tooltip: 'Insert timestamp',
         onAction: function() {
           editor.insertContent(`${getDatetime()} `);
-        },
-      });
-      editor.ui.registry.addButton('custom-save', {
-        icon: 'customSave',
-        tooltip: 'Save',
-        onAction: function() {
-          editor.execCommand('mceSave');
         },
       });
       // save and go back button for toolbar, inside "File" menu.
@@ -520,7 +601,8 @@ export function getTinymceBaseConfig(page: string): object {
         },
       },
     ],
-    toolbar_sticky: true,
+    toolbar_sticky: isToolbarSticky,
+    toolbar_sticky_offset: isToolbarSticky ? ((document.querySelector<HTMLElement>('.sticky-navbar')?.offsetHeight ?? 0) + (entityToolbar?.offsetHeight ?? 0)) : 0,
     // render MathJax for TinyMCE preview
     init_instance_callback: (editor) => {
       editor.on('ExecCommand', (e) => {
@@ -528,15 +610,15 @@ export function getTinymceBaseConfig(page: string): object {
           // declaration as iFrame element required to avoid errors with getting srcdoc property
           const iframe = (document.querySelector('iframe.tox-dialog__iframe') as HTMLIFrameElement);
           if (iframe) {
-            iframe.onload = () => {
+            iframe.onload = async () => {
               const tinyDiv = document.createElement('div');
               tinyDiv.setAttribute('class', 'mce-content-body mce-preview-body');
-              iframe.contentDocument.body.childNodes.forEach((node) => {
+              Array.from(iframe.contentDocument.body.childNodes).forEach((node) => {
                 tinyDiv.append(node);
               });
               // iframe replaced with div element because MathJax otherwise doesn't render menus properly; see #5295
               iframe.replaceWith(tinyDiv);
-              MathJax.typesetPromise();
+              await MathJax.typesetPromise().catch(error => console.error(error));
             };
           }
         }
