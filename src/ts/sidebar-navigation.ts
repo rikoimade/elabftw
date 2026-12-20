@@ -370,7 +370,9 @@ export function initSidebarNavigation(userId: number, teamId: number): boolean {
   function bindDisclosure(control: HTMLButtonElement, menu: HTMLElement): void {
     const utility = isUtility(control);
     if (!utility) {
-      const openByDefault = control.classList.contains('sidebar-current-group') || (control === pinnedToggle && pins.length > 0);
+      const openByDefault = control.classList.contains('sidebar-current-group')
+        || control.id === 'sidebar-teams-toggle'
+        || (control === pinnedToggle && pins.length > 0);
       menu.hidden = !(openGroups.get(control.id) ?? openByDefault);
       rememberDisclosure(control.id, !menu.hidden);
     }

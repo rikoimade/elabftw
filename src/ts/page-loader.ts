@@ -142,3 +142,10 @@ if (document.getElementById('stepsPanel') && !core.isAnon) {
     './unfinished-steps'
   );
 }
+
+if (document.getElementById('sidebar-teams-mount') && !core.isAnon) {
+  void import(
+    /* webpackChunkName: 'team-switcher' */
+    './team-switcher'
+  );
+}

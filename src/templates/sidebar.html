@@ -10,6 +10,30 @@
   </div>
   <div class='sidebar-scroll'>
     {% if not App.isAnonymous() %}
+    {% set activeTeams = [] %}
+    {% for team in App.Users.userData.teams|default([]) %}
+      {% if team.is_archived == 0 %}
+        {% set activeTeams = activeTeams|merge([team]) %}
+      {% endif %}
+    {% endfor %}
+    <div class='sidebar-teams'>
+      {% if activeTeams|length > 1 and App.Users.impersonatorId is null %}
+        <button type='button' id='sidebar-teams-toggle' class='sidebar-link sidebar-disclosure' aria-controls='sidebar-teams-panel' aria-expanded='true' title='{{ 'Switch team'|trans }}: {{ App.Teams.teamArr.name|e('html_attr') }}' aria-label='{{ 'Switch team'|trans }}'>
+          <i class='fas fa-people-group fa-fw' aria-hidden='true'></i>
+          <span class='sidebar-label'>{{ App.Teams.teamArr.name }}</span>
+          <span class='sidebar-teams-count'>{{ activeTeams|length }}</span>
+          <i class='fas fa-chevron-down fa-fw sidebar-chevron' aria-hidden='true'></i>
+        </button>
+        <div class='sidebar-menu' id='sidebar-teams-panel'>
+          <div id='sidebar-teams-mount' data-teams='{{ activeTeams|json_encode|e('html_attr') }}' data-can-switch='true'></div>
+        </div>
+      {% elseif App.Teams.teamArr.name is defined and App.Teams.teamArr.name %}
+        <div class='sidebar-teams-badge' title='{{ App.Teams.teamArr.name|e('html_attr') }}'>
+          <i class='fas fa-people-group fa-fw' aria-hidden='true'></i>
+          <span class='sidebar-teams-current-name'>{{ App.Teams.teamArr.name }}</span>
+        </div>
+      {% endif %}
+    </div>
     <div class='sidebar-create'>
       <button type='button' id='sidebar-create-button' class='sidebar-link' data-action='toggle-create-modal' title='{{ 'Create'|trans }}' aria-label='{{ 'Create'|trans }}'>
         <i class='fas fa-plus fa-fw' aria-hidden='true'></i><span class='sidebar-label'>{{ 'Create'|trans }}</span>
