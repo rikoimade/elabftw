@@ -104,6 +104,8 @@ components:
       $ref: './components/schemas/CompoundCreateRequest.yaml'
     ghs_statement:
       $ref: './components/schemas/ghs_statement.yaml'
+    chat_response:
+      $ref: './components/schemas/chat.yaml'
     comment:
       $ref: './components/schemas/comment.yaml'
     config:
@@ -256,6 +258,10 @@ paths:
     $ref: './paths/compounds-id-ghs_statements-subid.yaml'
   /ghs_statements:
     $ref: './paths/ghs_statements.yaml'
+
+  # CHAT
+  /chat:
+    $ref: './paths/chat.yaml'
 
   # CONFIG
   /config:

@@ -1,0 +1,84 @@
+summary: Context-aware floating Lab Assistant chat.
+get:
+  tags: ['Chat']
+  summary: Read chat assistant status and configuration metadata.
+  operationId: read-chat-status
+  responses:
+    '200':
+      description: Current chat assistant mode, model, and authenticated user metadata.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              mode:
+                type: string
+                enum: ['builtin', 'llm']
+              provider_configured:
+                type: boolean
+              model:
+                type: string
+              user_name:
+                type: string
+              team_id:
+                type: integer
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+    '403':
+      $ref: '../components/responses/Forbidden.yaml'
+post:
+  tags: ['Chat']
+  summary: Send a message to the Lab Assistant.
+  description: |
+    Processes a message with permission-filtered context for the active page or entry.
+    Uses the configured OpenAI-compatible LLM when `ELAB_AI_API_URL` is set, or falls back
+    to the built-in eLabFTW Lab Assistant (entry summary, links, folders, recent entries, search).
+  operationId: post-chat-message
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: ['message']
+          properties:
+            message:
+              type: string
+              maxLength: 4000
+            history:
+              type: array
+              items:
+                type: object
+                properties:
+                  role:
+                    type: string
+                    enum: ['user', 'assistant']
+                  content:
+                    type: string
+            context:
+              type: object
+              properties:
+                page:
+                  type: string
+                entity_type:
+                  type: string
+                  enum: ['experiments', 'items']
+                entity_id:
+                  type: integer
+                selected_uids:
+                  type: array
+                  items:
+                    type: string
+  responses:
+    '201':
+      description: Assistant reply with optional clickable entry references.
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas/chat.yaml'
+    '400':
+      $ref: '../components/responses/BadRequest.yaml'
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+    '403':
+      $ref: '../components/responses/Forbidden.yaml'

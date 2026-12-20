@@ -19,6 +19,7 @@ enum ApiEndpoint: string
     case ApiKeys = 'apikeys';
     case AuditLogs = 'audit_logs';
     case Batch = 'batch';
+    case Chat = 'chat';
     case Compounds = 'compounds';
     case Config = 'config';
     case Dspace = 'dspace';

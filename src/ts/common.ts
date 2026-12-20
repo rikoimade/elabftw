@@ -86,6 +86,7 @@ import { get as getFromSvelte } from 'svelte/store';
 import { writable } from 'svelte/store';
 import { applyTheme, isThemeVariant, updateThemeControls } from './theme';
 import { mount } from 'svelte';
+import FloatingChat from './components/FloatingChat.svelte';
 import PrimaryColorPicker from './components/PrimaryColorPicker.svelte';
 import TrainingMode from './components/TrainingMode.svelte';
 import { getContrastResult } from './a11y_utils';
@@ -343,6 +344,10 @@ if (primaryColorPickerTarget) {
 }
 
 mount(TrainingMode, {target: document.body});
+
+if (core.isAuth && !core.isAnon) {
+  mount(FloatingChat, { target: document.body });
+}
 
 // HEARTBEAT
 if (core.isAuth) {

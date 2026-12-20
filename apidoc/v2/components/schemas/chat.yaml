@@ -1,0 +1,52 @@
+type: object
+properties:
+  reply:
+    type: string
+  mode:
+    type: string
+    enum: ['builtin', 'llm']
+  model:
+    type: string
+  references:
+    type: array
+    items:
+      type: object
+      properties:
+        uid:
+          type: string
+        id:
+          type: integer
+        type:
+          type: string
+          enum: ['experiments', 'items']
+        title:
+          type: string
+        url:
+          type: string
+        status_title:
+          type: string
+          nullable: true
+        category_title:
+          type: string
+          nullable: true
+  context_entity:
+    type: object
+    nullable: true
+    properties:
+      uid:
+        type: string
+      id:
+        type: integer
+      type:
+        type: string
+        enum: ['experiments', 'items']
+      title:
+        type: string
+      url:
+        type: string
+      status_title:
+        type: string
+        nullable: true
+      category_title:
+        type: string
+        nullable: true

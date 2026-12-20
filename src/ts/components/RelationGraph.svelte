@@ -532,15 +532,27 @@
     };
   }
 
+  function emitChatGraphContext(uids: string[]): void {
+    const active = uids.length === 1 ? (nodesByUid.get(uids[0]) ?? null) : null;
+    window.dispatchEvent(new CustomEvent('elab:chat-context-change', {
+      detail: {
+        selectedUids: uids,
+        activeNode: active ? { type: active.type, id: active.id, title: active.title } : null,
+      },
+    }));
+  }
+
   function syncSelectedUidsFromCy(): void {
     if (!cy) {
       selectedNodeUids = [];
+      emitChatGraphContext([]);
       return;
     }
     selectedNodeUids = cy
       .nodes(':selected')
       .filter(el => !el.data('isFolder'))
       .map(el => String(el.id()));
+    emitChatGraphContext(selectedNodeUids);
   }
 
   function renderCytoscape(): void {
@@ -1528,6 +1540,7 @@
     selectedNode = null;
     selectedEdge = null;
     selectedNodeUids = [];
+    emitChatGraphContext([]);
     cy?.elements().unselect().removeClass('is-dimmed is-highlighted');
   }
 

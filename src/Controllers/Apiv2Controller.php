@@ -39,6 +39,7 @@ use Elabftw\Models\AuditLogs;
 use Elabftw\Models\Batch;
 use Elabftw\Models\BodyRevisions;
 use Elabftw\Models\Branding;
+use Elabftw\Models\Chat;
 use Elabftw\Models\Comments;
 use Elabftw\Models\Compounds;
 use Elabftw\Models\CompoundsGhsStatements;
@@ -291,6 +292,9 @@ final class Apiv2Controller extends AbstractApiController
             $this->reqBody['file'] = $file;
             $this->action = Action::tryFrom($this->Request->request->getString('action')) ?? Action::Update;
         }
+        if ($this->Model instanceof Chat) {
+            return new JsonResponse($this->Model->chat($this->reqBody), Response::HTTP_CREATED);
+        }
         $id = $this->Model->postAction($this->action, $this->reqBody);
         $location = $this->Model instanceof ApiKeys
             ? $this->Model->getApiPath()
@@ -366,6 +370,7 @@ final class Apiv2Controller extends AbstractApiController
             ApiEndpoint::ApiKeys => new ApiKeys($this->requester, $this->id),
             ApiEndpoint::AuditLogs => new AuditLogs($this->requester),
             ApiEndpoint::Batch => new Batch($this->requester),
+            ApiEndpoint::Chat => new Chat($this->requester),
             ApiEndpoint::Compounds => (
                 function () {
                     $Config = Config::getConfig();

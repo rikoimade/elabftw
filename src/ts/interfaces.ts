@@ -153,6 +153,7 @@ enum Action {
 enum Model {
   Apikey = 'apikeys',
   AuditLogs = 'audit_logs',
+  Chat = 'chat',
   Comment = 'comments',
   Compounds = 'compounds',
   Config = 'config',
