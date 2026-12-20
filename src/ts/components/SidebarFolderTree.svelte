@@ -12,6 +12,7 @@
   import { Model } from '../interfaces';
   import type { FolderItem } from '../interfaces';
   import { readStorage, writeStorage } from '../localStorage';
+  import { notify } from '../notify';
 
   type ConcreteEntityType = 'experiments' | 'items';
 
@@ -350,12 +351,26 @@
     const entityDataRaw = event.dataTransfer.getData('application/x-elab-entity');
     if (entityDataRaw) {
       try {
-        const parsed = JSON.parse(entityDataRaw) as { id?: number; type?: string };
-        if (parsed.id && parsed.type === entityType) {
-          await ApiC.patch(`${entityType}/${parsed.id}`, { folder_id: targetFolderId ?? 0 });
+        const parsed = JSON.parse(entityDataRaw) as { id?: number; ids?: number[]; type?: string };
+        const ids = Array.isArray(parsed.ids) && parsed.ids.length > 0
+          ? parsed.ids.filter((val): val is number => typeof val === 'number' && val > 0)
+          : (parsed.id && parsed.id > 0 ? [parsed.id] : []);
+        if (ids.length > 0 && parsed.type === entityType) {
+          await Promise.all(
+            ids.map(id => ApiC.patch(`${entityType}/${id}`, {
+              folder_id: targetFolderId ?? 0,
+              notifOnSaved: ids.length > 1 ? 0 : 1,
+            })),
+          );
+          if (ids.length > 1) {
+            notify.success();
+          }
           await loadFolders();
           window.dispatchEvent(new CustomEvent('entity-folders-changed'));
           window.dispatchEvent(new CustomEvent('entity-filters-changed'));
+          if (ids.length > 1) {
+            window.dispatchEvent(new CustomEvent('entities-selection-cleared'));
+          }
         }
       } catch {
         // ApiC notifies on errors

@@ -30,6 +30,7 @@ import { ApiC } from './api';
 import i18next from './i18n';
 import { DEFAULT_AG_GRID_PAGINATION, errorMessage, getEntityTypeFromPage } from './misc';
 import { EntityType } from './interfaces';
+import { core } from './core';
 import { readStorage, writeStorage } from './localStorage';
 import { getAgGridTheme } from './theme';
 import AgGridTableOptions from './ag-grid-table-options';
@@ -180,6 +181,7 @@ const EntitiesTable = ({
 }) => {
   const [rowData, setRowData] = useState([]);
   const [gridApi, setGridApi] = useState(null);
+  const gridApiRef = useRef(null);
   // columns built from custom fields, they are part of the column defs from the start
   // so the stored column state (width, order, sort) applies to them too
   const [extraFieldsColumns, setExtraFieldsColumns] = useState(() => getStoredExtraFieldsColumns(ENTITY_TYPE));
@@ -193,6 +195,7 @@ const EntitiesTable = ({
   const onGridReady = event => {
     migrateLegacyColumnState();
     const columnState = getStoredColumnState();
+    gridApiRef.current = event.api;
     setGridApi(event.api);
 
     if (Array.isArray(columnState)) {
@@ -272,8 +275,59 @@ const EntitiesTable = ({
     );
   };
 
+  const supportsFolders = ENTITY_TYPE === EntityType.Experiment || ENTITY_TYPE === EntityType.Item;
+
+  const startRowDrag = useCallback((event, data) => {
+    if (!event.dataTransfer) {
+      return;
+    }
+    if (!supportsFolders || core.isAnon || !data?.id || !data.has_write_access) {
+      event.preventDefault();
+      return;
+    }
+
+    // If dragging a checked row inside a multi-selection, move all editable selected rows together.
+    const selectedRows = gridApiRef.current?.getSelectedRows?.() ?? [];
+    const isRowSelected = selectedRows.some(row => row.id === data.id);
+    const ids = isRowSelected
+      ? selectedRows.filter(row => row.has_write_access && row.id).map(row => Number(row.id))
+      : [Number(data.id)];
+
+    const payload = {
+      id: Number(data.id),
+      ids: ids.length > 0 ? ids : [Number(data.id)],
+      type: ENTITY_TYPE,
+    };
+    event.dataTransfer.setData('application/x-elab-entity', JSON.stringify(payload));
+    event.dataTransfer.setData('text/plain', String(data.title ?? data.id));
+    event.dataTransfer.effectAllowed = 'move';
+  }, [supportsFolders]);
+
+  const TitleRenderer = useCallback(({ value, data }) => {
+    const canDrag = supportsFolders && !core.isAnon && Boolean(data?.has_write_access);
+    return (
+      <span className='entity-table-title-cell'>
+        {canDrag && (
+          <span
+            className='entity-table-drag-grip'
+            draggable={true}
+            title={i18next.t('folder-drag-hint', { defaultValue: 'Drag to folder' })}
+            onClick={event => event.stopPropagation()}
+            onDragStart={event => {
+              event.stopPropagation();
+              startRowDrag(event.nativeEvent, data);
+            }}
+          >
+            <i className='fas fa-grip-vertical fa-fw' aria-hidden='true'></i>
+          </span>
+        )}
+        <span className='entity-table-title-text'>{value}</span>
+      </span>
+    );
+  }, [supportsFolders, startRowDrag]);
+
   const [baseColumnDefs] = useState([
-    { field: 'title', headerName: i18next.t('title') },
+    { field: 'title', headerName: i18next.t('title'), cellRenderer: TitleRenderer },
     { field: 'team_name', headerName: i18next.t('team') },
     ...(ENTITY_TYPE === EntityType.Experiment || ENTITY_TYPE === EntityType.Item
       ? [{ field: 'folder_name', headerName: i18next.t('folders') }]
@@ -347,10 +401,22 @@ const EntitiesTable = ({
   const getRowId = useCallback(params => String(params.data.id), []);
 
   const processRowPostCreate = useCallback(params => {
-    if (params.node.data?.id) {
-      params.eRow.dataset.entityId = String(params.node.data.id);
+    const rowDataItem = params.node.data;
+    if (!rowDataItem?.id) {
+      return;
     }
-  }, []);
+    params.eRow.dataset.entityId = String(rowDataItem.id);
+
+    if (!supportsFolders || core.isAnon || !rowDataItem.has_write_access) {
+      return;
+    }
+
+    params.eRow.draggable = true;
+    params.eRow.classList.add('entity-table-draggable-row');
+    params.eRow.addEventListener('dragstart', event => {
+      startRowDrag(event, params.node.data);
+    });
+  }, [supportsFolders, startRowDrag]);
 
   // Load data on component mount and reload when entity filters change
   useEffect(() => {
@@ -410,6 +476,17 @@ const EntitiesTable = ({
   const cellClicked = event => {
     const target = event.event?.target;
     const url = `?mode=view&id=${encodeURIComponent(event.data.id)}`;
+
+    if (event.colDef.field === 'folder_name' && event.data?.folder_id) {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete('offset');
+      nextUrl.searchParams.set('folder', String(event.data.folder_id));
+      window.history.replaceState({}, '', nextUrl.toString());
+      window.dispatchEvent(new CustomEvent('entity-filters-changed', {
+        detail: new URLSearchParams(nextUrl.search),
+      }));
+      return;
+    }
 
     const entityFilter = entityFilterByColumn[event.colDef.field];
     if (entityFilter) {

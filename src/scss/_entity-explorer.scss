@@ -797,3 +797,41 @@
   font-weight: 700;
   padding: 0 5px;
 }
+
+.entity-table-draggable-row {
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.entity-table-title-cell {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.entity-table-drag-grip {
+  color: var(--thirdlevel);
+  cursor: grab;
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding: 2px;
+
+  &:hover {
+    color: var(--primary);
+  }
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.entity-table-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

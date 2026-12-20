@@ -622,10 +622,14 @@
     if (!event.dataTransfer || isTemplateType(entityType) || isAnon || !canEditEntity(item)) {
       return;
     }
+    const checkedIds = $selectedEntities.map(Number).filter(id => Number.isInteger(id) && id > 0);
+    const ids = checkedIds.includes(item.id) ? checkedIds : [item.id];
     event.dataTransfer.setData('application/x-elab-entity', JSON.stringify({
       id: item.id,
+      ids,
       type: entityType,
     }));
+    event.dataTransfer.setData('text/plain', item.title || String(item.id));
     event.dataTransfer.effectAllowed = 'move';
   }
 
