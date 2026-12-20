@@ -24,41 +24,58 @@
 
 .floating-chat-fab {
   align-items: center;
-  background: var(--primary);
-  border: 0;
+  background: var(--white);
+  border: 1px solid var(--secondlevel);
   border-radius: 999px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
-  color: var(--primary-fg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  color: var(--mediumstrong);
   cursor: pointer;
   display: inline-flex;
-  font-size: 1.2rem;
-  height: 50px;
+  font-size: 1.1rem;
+  height: 46px;
   justify-content: center;
   pointer-events: auto;
   position: relative;
-  transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
-  width: 50px;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease, transform 0.16s ease;
+  width: 46px;
 
   &:hover {
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-    transform: translateY(-2px);
+    background: var(--mainbackground);
+    border-color: var(--thirdlevel);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+    transform: translateY(-1px);
+  }
+
+  .floating-chat-root.is-open & {
+    background: var(--firstlevel);
+    border-color: var(--thirdlevel);
+  }
+
+  :is(.dark-mode, .midnight) & {
+    background: var(--firstlevel);
+    border-color: var(--thirdlevel);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+
+    &:hover {
+      background: var(--white);
+    }
   }
 
   &:focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: 3px;
+    outline: 2px solid var(--thirdlevel);
+    outline-offset: 2px;
   }
 }
 
 .floating-chat-unread-dot {
-  background: #ef4444;
+  background: var(--dangerred);
   border: 2px solid var(--white);
   border-radius: 50%;
-  height: 12px;
+  height: 11px;
   position: absolute;
-  right: 2px;
-  top: 2px;
-  width: 12px;
+  right: 1px;
+  top: 1px;
+  width: 11px;
 }
 
 .floating-chat-panel {
@@ -100,9 +117,10 @@
 
 .floating-chat-avatar {
   align-items: center;
-  background: var(--primary);
+  background: var(--white);
+  border: 1px solid var(--secondlevel);
   border-radius: 10px;
-  color: var(--primary-fg);
+  color: var(--mediumstrong);
   display: inline-flex;
   flex-shrink: 0;
   font-size: 0.9rem;
