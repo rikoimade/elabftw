@@ -105,7 +105,40 @@
 }
 
 .relation-graph-shell.is-wire-mode .graph-canvas {
-  cursor: crosshair;
+  cursor: default;
+}
+
+.relation-graph-shell.is-space-panning .graph-canvas {
+  cursor: grab;
+}
+
+.graph-marquee-box {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border: 1.5px dashed var(--primary);
+  border-radius: 3px;
+  pointer-events: none;
+  position: absolute;
+  z-index: 4;
+}
+
+.graph-wire-drag-badge {
+  background: var(--white);
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  pointer-events: none;
+  position: absolute;
+  white-space: nowrap;
+  z-index: 6;
+
+  &.is-snapped {
+    border-color: var(--green);
+    color: var(--green);
+  }
 }
 
 .graph-mode-segmented {
@@ -130,7 +163,7 @@
   gap: 5px;
   padding: 4px 8px;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--superlight);
     color: var(--strongest);
   }
@@ -138,6 +171,11 @@
   &.is-active {
     background: var(--primary);
     color: var(--primary-fg);
+  }
+
+  &:disabled:not(.is-active) {
+    cursor: not-allowed;
+    opacity: 0.45;
   }
 }
 

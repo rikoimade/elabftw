@@ -18,13 +18,28 @@
   import GraphInspector from './GraphInspector.svelte';
 
   type LayoutMode = 'cose' | 'breadthfirst' | 'concentric' | 'circle' | 'grid';
-  type CanvasToolMode = 'select' | 'wire';
+  type CanvasToolMode = 'wire' | 'move';
+
+  interface PendingWireDrag {
+    sourceUids: string[];
+    startX: number;
+    startY: number;
+  }
 
   interface ActiveWireDrag {
     sourceUids: string[];
     cursorX: number;
     cursorY: number;
     hoverTargetUid: string | null;
+  }
+
+  interface BoxSelectState {
+    startX: number;
+    startY: number;
+    currentX: number;
+    currentY: number;
+    additive: boolean;
+    active: boolean;
   }
 
   let {
@@ -82,10 +97,20 @@
   let requestSeq = 0;
 
   // Interactive wire-canvas state
-  let toolMode = $state<CanvasToolMode>('select');
+  let toolMode = $state<CanvasToolMode>(untrack(() => (isAnon ? 'move' : 'wire')));
   let wireBidirectional = $state<boolean>(false);
   let activeWireDrag = $state<ActiveWireDrag | null>(null);
+  let boxSelect = $state<BoxSelectState | null>(null);
+  let spacePressed = $state<boolean>(false);
   let isMutatingLinks = $state<boolean>(false);
+
+  // Non-reactive gesture tracking refs
+  let pendingWireDrag: PendingWireDrag | null = null;
+  let activePan: { lastX: number; lastY: number; moved: boolean } | null = null;
+  let preClickSelectedUids = new Set<string>();
+  let justFinishedDrag = false;
+  let tempMoveNode = false;
+  let suppressNextContextMenu = false;
 
   // Batch wire composer (1-to-N, N-to-1, N-to-M)
   let showBatchBar = $state<boolean>(false);
@@ -147,11 +172,11 @@
   });
 
   // Live SVG Bezier wires during drag (supports 1->1, 1->N, N->1, N->M previews)
-  const previewWirePaths = $derived.by((): Array<{ key: string; d: string; x2: number; y2: number; snapped: boolean }> => {
+  const previewWirePaths = $derived.by((): Array<{ key: string; d: string; snapped: boolean }> => {
     if (!activeWireDrag || !cy) return [];
     const { sourceUids, cursorX, cursorY, hoverTargetUid } = activeWireDrag;
     const targetUids = hoverTargetUid ? resolveDropTargets(sourceUids, hoverTargetUid) : [];
-    const paths: Array<{ key: string; d: string; x2: number; y2: number; snapped: boolean }> = [];
+    const paths: Array<{ key: string; d: string; snapped: boolean }> = [];
 
     for (const srcUid of sourceUids) {
       const srcEl = cy.getElementById(srcUid);
@@ -164,11 +189,15 @@
           const tgtEl = cy.getElementById(tgtUid);
           if (!tgtEl || tgtEl.empty()) continue;
           const p2 = tgtEl.renderedPosition();
+          const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+          const pad = Math.min(18, Math.max(0, dist - 8));
+          const ux = dist > 0 ? (p2.x - p1.x) / dist : 0;
+          const uy = dist > 0 ? (p2.y - p1.y) / dist : 0;
+          const endX = p2.x - ux * pad;
+          const endY = p2.y - uy * pad;
           paths.push({
             key: `${srcUid}->${tgtUid}`,
-            d: buildBezierPath(p1.x, p1.y, p2.x, p2.y),
-            x2: p2.x,
-            y2: p2.y,
+            d: buildBezierPath(p1.x, p1.y, endX, endY),
             snapped: true,
           });
         }
@@ -176,14 +205,59 @@
         paths.push({
           key: `${srcUid}->cursor`,
           d: buildBezierPath(p1.x, p1.y, cursorX, cursorY),
-          x2: cursorX,
-          y2: cursorY,
           snapped: false,
         });
       }
     }
 
     return paths;
+  });
+
+  const activeWireBadge = $derived.by((): { x: number; y: number; text: string; snapped: boolean } | null => {
+    if (!activeWireDrag) return null;
+    const { sourceUids, cursorX, cursorY, hoverTargetUid } = activeWireDrag;
+    const arrow = wireBidirectional ? '↔' : '→';
+    if (hoverTargetUid) {
+      const targetUids = resolveDropTargets(sourceUids, hoverTargetUid).filter(uid => !sourceUids.includes(uid));
+      if (targetUids.length > 0) {
+        const text = sourceUids.length === 1 && targetUids.length === 1
+          ? `${truncateLabel(nodesByUid.get(sourceUids[0])?.title ?? '', 18)} ${arrow} ${truncateLabel(nodesByUid.get(targetUids[0])?.title ?? '', 18)}`
+          : `${sourceUids.length} ${arrow} ${targetUids.length}`;
+        return { x: cursorX + 14, y: cursorY - 14, text, snapped: true };
+      }
+    }
+    const label = sourceUids.length > 1
+      ? `${sourceUids.length} ${arrow} ?`
+      : `${truncateLabel(nodesByUid.get(sourceUids[0])?.title ?? '', 18)} ${arrow}`;
+    return { x: cursorX + 14, y: cursorY - 14, text: label, snapped: false };
+  });
+
+  const marqueeRect = $derived.by(() => {
+    if (!boxSelect || !boxSelect.active) return null;
+    return {
+      left: Math.min(boxSelect.startX, boxSelect.currentX),
+      top: Math.min(boxSelect.startY, boxSelect.currentY),
+      width: Math.abs(boxSelect.currentX - boxSelect.startX),
+      height: Math.abs(boxSelect.currentY - boxSelect.startY),
+    };
+  });
+
+  const selectedEdgeMeta = $derived.by(() => {
+    if (!selectedEdge) return null;
+    const src = nodesByUid.get(selectedEdge.source) ?? null;
+    const tgt = nodesByUid.get(selectedEdge.target) ?? null;
+    const reverseEdge = selectedEdge.relation === 'provenance'
+      ? null
+      : (edges.find(e => e.relation !== 'provenance' && e.source === selectedEdge.target && e.target === selectedEdge.source) ?? null);
+    return {
+      edge: selectedEdge,
+      src,
+      tgt,
+      reverseEdge,
+      isBidirectional: reverseEdge !== null,
+      canWriteSrc: Boolean(src?.has_write_access),
+      canWriteTgt: Boolean(tgt?.has_write_access),
+    };
   });
 
   function buildBezierPath(x1: number, y1: number, x2: number, y2: number): string {
@@ -284,13 +358,46 @@
     if (next === 'wire' && !canEditCanvas) return;
     toolMode = next;
     activeWireDrag = null;
+    pendingWireDrag = null;
+    boxSelect = null;
     if (cy) {
       cy.autoungrabify(next === 'wire');
-      cy.nodes().removeClass('is-wire-source is-wire-target');
+      cy.userPanningEnabled(next === 'move');
+      cy.boxSelectionEnabled(next === 'move');
+      cy.nodes().removeClass('is-wire-source is-wire-target is-marquee-hit');
     }
-    if (next === 'wire' && !isLocalMode && nodes.length === 0 && !includeOrphans) {
-      includeOrphans = true;
-      void fetchGraph();
+  }
+
+  function findNodeAtStagePoint(x: number, y: number, excludeSingleSourceUids?: string[]): string | null {
+    if (!cy) return null;
+    let bestUid: string | null = null;
+    let bestDist = Infinity;
+    cy.nodes().forEach(el => {
+      if (el.data('isFolder')) return;
+      const uid = String(el.id());
+      if (excludeSingleSourceUids && excludeSingleSourceUids.length === 1 && excludeSingleSourceUids[0] === uid) {
+        return;
+      }
+      const pos = el.renderedPosition();
+      const radius = Math.max(el.renderedOuterWidth(), el.renderedOuterHeight()) / 2 + 10;
+      const dist = Math.hypot(x - pos.x, y - pos.y);
+      if (dist <= radius && dist < bestDist) {
+        bestDist = dist;
+        bestUid = uid;
+      }
+    });
+    return bestUid;
+  }
+
+  function highlightEdgePair(edge: GraphEdge): void {
+    if (!cy) return;
+    cy.elements().removeClass('is-dimmed is-highlighted');
+    cy.getElementById(edge.id).addClass('is-highlighted');
+    if (edge.relation !== 'provenance') {
+      const rev = edges.find(e => e.relation !== 'provenance' && e.source === edge.target && e.target === edge.source);
+      if (rev) {
+        cy.getElementById(rev.id).addClass('is-highlighted');
+      }
     }
   }
 
@@ -457,7 +564,8 @@
       elements,
       minZoom: 0.15,
       maxZoom: 3,
-      boxSelectionEnabled: true,
+      userPanningEnabled: toolMode === 'move',
+      boxSelectionEnabled: toolMode === 'move',
       selectionType: 'single',
       autoungrabify: toolMode === 'wire',
       style: [
@@ -559,6 +667,16 @@
           },
         },
         {
+          selector: 'node.is-marquee-hit',
+          style: {
+            'border-color': primaryColor,
+            'border-width': 3,
+            'overlay-color': primaryColor,
+            'overlay-opacity': 0.22,
+            'overlay-padding': 7,
+          },
+        },
+        {
           selector: 'node.folder-compound',
           style: {
             'background-color': borderColor,
@@ -580,12 +698,13 @@
           selector: 'edge.edge-link',
           style: {
             'curve-style': 'bezier',
+            'control-point-step-size': 36,
             'line-color': edgeColor,
             'target-arrow-color': edgeColor,
             'target-arrow-shape': 'triangle',
-            'arrow-scale': 0.9,
-            width: 2,
-            opacity: 0.85,
+            'arrow-scale': 1.0,
+            width: 2.4,
+            opacity: 0.88,
           },
         },
         {
@@ -647,95 +766,136 @@
       syncSelectedUidsFromCy();
     });
 
+    // Empty-canvas mousedown: left-drag = marquee box selection (in Wire & Select mode);
+    // Space+drag / middle-drag / right-drag = smooth canvas pan.
+    cy.on('mousedown', event => {
+      if (event.target !== cy) return;
+      const orig = event.originalEvent as MouseEvent | undefined;
+      if (!orig) return;
+
+      if (spacePressed || orig.button === 1 || orig.button === 2) {
+        orig.preventDefault();
+        activePan = { lastX: orig.clientX, lastY: orig.clientY, moved: false };
+        return;
+      }
+
+      if (orig.button === 0 && toolMode === 'wire') {
+        const pos = getStageCoords(orig);
+        boxSelect = {
+          startX: pos.x,
+          startY: pos.y,
+          currentX: pos.x,
+          currentY: pos.y,
+          additive: Boolean(orig.shiftKey || orig.metaKey || orig.ctrlKey),
+          active: false,
+        };
+      }
+    });
+
+    // Node mousedown: snapshot selection (for deterministic Shift+click), support Alt+drag to move,
+    // and arm drag-to-wire so dragging from A to B connects A -> B.
     cy.on('mousedown', 'node', event => {
       const target = event.target;
-      if (target.data('isFolder') || !canEditCanvas) return;
+      if (target.data('isFolder')) return;
       const orig = event.originalEvent as MouseEvent | undefined;
-      const wantsWire = toolMode === 'wire' || Boolean(orig?.altKey);
-      if (!wantsWire || (orig && orig.button !== 0)) return;
+      preClickSelectedUids = new Set(selectedNodeUids);
+
+      if (!orig || orig.button !== 0) return;
+
+      // Shift/Cmd/Ctrl+click is reserved strictly for individual node selection toggling
+      if (orig.shiftKey || orig.metaKey || orig.ctrlKey) return;
+
+      // Space+drag pans even if initiated on top of a node
+      if (spacePressed) {
+        orig.preventDefault();
+        activePan = { lastX: orig.clientX, lastY: orig.clientY, moved: false };
+        return;
+      }
+
+      // In Wire & Select mode, Alt+drag temporarily unlocks node repositioning
+      if (toolMode === 'wire' && orig.altKey) {
+        tempMoveNode = true;
+        cy?.autoungrabify(false);
+        return;
+      }
+
+      if (!canEditCanvas) return;
+
+      // In Wire & Select mode (default), dragging from a node connects a directional wire
+      // In Move / Pan mode, Alt+drag also allows quick wiring
+      const wantsWire = toolMode === 'wire' || (toolMode === 'move' && orig.altKey);
+      if (!wantsWire) return;
 
       const uid = String(target.id());
       const sourceUids = selectedNodeUids.length > 1 && selectedNodeUids.includes(uid)
         ? [...selectedNodeUids]
         : [uid];
 
-      const hasWritable = sourceUids.some(sUid => nodesByUid.get(sUid)?.has_write_access);
-      if (!hasWritable) {
-        notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
-        return;
-      }
-
-      orig?.preventDefault();
-      if (toolMode === 'select') {
-        cy?.autoungrabify(true);
-      }
-
-      const pos = orig ? getStageCoords(orig) : target.renderedPosition();
-      activeWireDrag = {
+      const pos = getStageCoords(orig);
+      pendingWireDrag = {
         sourceUids,
-        cursorX: pos.x,
-        cursorY: pos.y,
-        hoverTargetUid: null,
+        startX: pos.x,
+        startY: pos.y,
       };
-      cy?.nodes().removeClass('is-wire-source is-wire-target');
-      for (const sUid of sourceUids) {
-        cy?.getElementById(sUid).addClass('is-wire-source');
-      }
-    });
-
-    cy.on('mouseover', 'node', event => {
-      if (!activeWireDrag) return;
-      const target = event.target;
-      if (target.data('isFolder')) return;
-      const uid = String(target.id());
-      if (activeWireDrag.sourceUids.includes(uid) && activeWireDrag.sourceUids.length === 1) {
-        return;
-      }
-      activeWireDrag = { ...activeWireDrag, hoverTargetUid: uid };
-      cy?.nodes().removeClass('is-wire-target');
-      for (const tUid of resolveDropTargets(activeWireDrag.sourceUids, uid)) {
-        cy?.getElementById(tUid).addClass('is-wire-target');
-      }
-    });
-
-    cy.on('mouseout', 'node', event => {
-      if (!activeWireDrag) return;
-      const uid = String(event.target.id());
-      if (activeWireDrag.hoverTargetUid === uid) {
-        activeWireDrag = { ...activeWireDrag, hoverTargetUid: null };
-        cy?.nodes().removeClass('is-wire-target');
-      }
     });
 
     cy.on('tap', 'node', event => {
-      if (activeWireDrag) return;
+      if (justFinishedDrag || activeWireDrag) return;
       const target = event.target;
       if (target.data('isFolder')) return;
+      const uid = String(target.id());
       const orig = event.originalEvent as MouseEvent | undefined;
+
       if (orig?.shiftKey || orig?.metaKey || orig?.ctrlKey) {
-        if (target.selected()) target.unselect();
-        else target.select();
-        syncSelectedUidsFromCy();
+        const next = new Set(preClickSelectedUids);
+        if (next.has(uid)) {
+          next.delete(uid);
+        } else {
+          next.add(uid);
+        }
+        // Apply after Cytoscape's synchronous tap/mouseup selection finishes so it never double-toggles
+        window.setTimeout(() => {
+          if (cy) {
+            cy.batch(() => {
+              cy.nodes().forEach(n => {
+                if (n.data('isFolder')) return;
+                if (next.has(String(n.id()))) {
+                  n.select();
+                } else {
+                  n.unselect();
+                }
+              });
+            });
+            cy.elements().removeClass('is-dimmed is-highlighted');
+            syncSelectedUidsFromCy();
+          }
+          selectedEdge = null;
+          selectedNode = null;
+        }, 0);
         return;
       }
+
       selectedEdge = null;
-      selectNodeByUid(String(target.id()), false);
+      selectNodeByUid(uid, false);
     });
 
     cy.on('tap', 'edge', event => {
-      if (activeWireDrag) return;
+      if (justFinishedDrag || activeWireDrag) return;
       const edgeId = String(event.target.id());
       const found = edges.find(e => e.id === edgeId) ?? null;
       selectedNode = null;
       selectedEdge = found;
-      cy?.elements().removeClass('is-dimmed is-highlighted');
       if (found) {
-        event.target.addClass('is-highlighted');
+        highlightEdgePair(found);
+      } else {
+        cy?.elements().removeClass('is-dimmed is-highlighted');
       }
     });
 
     cy.on('dbltap', 'node', event => {
-      if (toolMode === 'wire') return;
+      if (justFinishedDrag || activeWireDrag) return;
+      const orig = event.originalEvent as MouseEvent | undefined;
+      if (orig?.shiftKey || orig?.metaKey || orig?.ctrlKey || orig?.altKey) return;
       const target = event.target;
       if (target.data('isFolder')) return;
       const url = target.data('url') as string | undefined;
@@ -745,6 +905,7 @@
     });
 
     cy.on('tap', event => {
+      if (justFinishedDrag) return;
       if (event.target === cy) {
         clearSelection();
       }
@@ -766,23 +927,184 @@
   }
 
   function handleWindowPointerMove(event: PointerEvent): void {
+    // 1. Space / middle / right-button canvas panning
+    if (activePan && cy) {
+      const dx = event.clientX - activePan.lastX;
+      const dy = event.clientY - activePan.lastY;
+      if (Math.hypot(dx, dy) > 1) {
+        activePan.moved = true;
+      }
+      cy.panBy({ x: dx, y: dy });
+      activePan.lastX = event.clientX;
+      activePan.lastY = event.clientY;
+      return;
+    }
+
+    // 2. Marquee box selection on empty canvas drag
+    if (boxSelect) {
+      const pos = getStageCoords(event);
+      const active = boxSelect.active || Math.hypot(pos.x - boxSelect.startX, pos.y - boxSelect.startY) >= 5;
+      boxSelect = {
+        ...boxSelect,
+        currentX: pos.x,
+        currentY: pos.y,
+        active,
+      };
+      if (active && cy) {
+        const minX = Math.min(boxSelect.startX, pos.x);
+        const maxX = Math.max(boxSelect.startX, pos.x);
+        const minY = Math.min(boxSelect.startY, pos.y);
+        const maxY = Math.max(boxSelect.startY, pos.y);
+        cy.nodes().forEach(el => {
+          if (el.data('isFolder')) return;
+          const rp = el.renderedPosition();
+          if (rp.x >= minX && rp.x <= maxX && rp.y >= minY && rp.y <= maxY) {
+            el.addClass('is-marquee-hit');
+          } else {
+            el.removeClass('is-marquee-hit');
+          }
+        });
+      }
+      return;
+    }
+
+    // 3. Promote pending node drag into live directional wire once moved >= 6px
+    if (pendingWireDrag) {
+      const pos = getStageCoords(event);
+      if (Math.hypot(pos.x - pendingWireDrag.startX, pos.y - pendingWireDrag.startY) >= 6) {
+        const pending = pendingWireDrag;
+        pendingWireDrag = null;
+        const hasWritable = pending.sourceUids.some(sUid => nodesByUid.get(sUid)?.has_write_access);
+        if (!hasWritable) {
+          notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+          return;
+        }
+        if (toolMode === 'move') {
+          cy?.autoungrabify(true);
+        }
+        const hoverUid = findNodeAtStagePoint(pos.x, pos.y, pending.sourceUids);
+        activeWireDrag = {
+          sourceUids: pending.sourceUids,
+          cursorX: pos.x,
+          cursorY: pos.y,
+          hoverTargetUid: hoverUid,
+        };
+        cy?.nodes().removeClass('is-wire-source is-wire-target');
+        for (const sUid of pending.sourceUids) {
+          cy?.getElementById(sUid).addClass('is-wire-source');
+        }
+        if (hoverUid) {
+          for (const tUid of resolveDropTargets(pending.sourceUids, hoverUid)) {
+            cy?.getElementById(tUid).addClass('is-wire-target');
+          }
+        }
+      }
+      return;
+    }
+
+    // 4. Update active wire drag cursor & magnetic target snapping
     if (!activeWireDrag) return;
     const pos = getStageCoords(event);
+    const hoverUid = findNodeAtStagePoint(pos.x, pos.y, activeWireDrag.sourceUids);
+    if (hoverUid !== activeWireDrag.hoverTargetUid) {
+      cy?.nodes().removeClass('is-wire-target');
+      if (hoverUid) {
+        for (const tUid of resolveDropTargets(activeWireDrag.sourceUids, hoverUid)) {
+          cy?.getElementById(tUid).addClass('is-wire-target');
+        }
+      }
+    }
     activeWireDrag = {
       ...activeWireDrag,
       cursorX: pos.x,
       cursorY: pos.y,
+      hoverTargetUid: hoverUid,
     };
   }
 
   async function handleWindowPointerUp(): Promise<void> {
+    if (tempMoveNode) {
+      tempMoveNode = false;
+      cy?.autoungrabify(toolMode === 'wire');
+    }
+
+    if (activePan) {
+      if (activePan.moved) {
+        suppressNextContextMenu = true;
+        justFinishedDrag = true;
+        window.setTimeout(() => {
+          justFinishedDrag = false;
+          suppressNextContextMenu = false;
+        }, 50);
+      }
+      activePan = null;
+      return;
+    }
+
+    if (boxSelect) {
+      const box = boxSelect;
+      boxSelect = null;
+      cy?.nodes().removeClass('is-marquee-hit');
+      if (box.active && cy) {
+        justFinishedDrag = true;
+        const minX = Math.min(box.startX, box.currentX);
+        const maxX = Math.max(box.startX, box.currentX);
+        const minY = Math.min(box.startY, box.currentY);
+        const maxY = Math.max(box.startY, box.currentY);
+
+        const hitUids: string[] = [];
+        cy.nodes().forEach(el => {
+          if (el.data('isFolder')) return;
+          const rp = el.renderedPosition();
+          if (rp.x >= minX && rp.x <= maxX && rp.y >= minY && rp.y <= maxY) {
+            hitUids.push(String(el.id()));
+          }
+        });
+
+        const nextSelected = box.additive
+          ? new Set([...selectedNodeUids, ...hitUids])
+          : new Set(hitUids);
+
+        // Apply after Cytoscape's synchronous mouseup/tap background unselect finishes
+        window.setTimeout(() => {
+          if (cy) {
+            cy.batch(() => {
+              cy.nodes().forEach(el => {
+                if (el.data('isFolder')) return;
+                if (nextSelected.has(String(el.id()))) {
+                  el.select();
+                } else {
+                  el.unselect();
+                }
+              });
+            });
+            cy.elements().removeClass('is-dimmed is-highlighted');
+            syncSelectedUidsFromCy();
+          }
+          selectedEdge = null;
+          selectedNode = selectedNodeUids.length === 1
+            ? (nodesByUid.get(selectedNodeUids[0]) ?? null)
+            : null;
+          justFinishedDrag = false;
+        }, 0);
+      }
+      return;
+    }
+
+    if (pendingWireDrag) {
+      pendingWireDrag = null;
+      return;
+    }
+
     if (!activeWireDrag) return;
     const drag = activeWireDrag;
     activeWireDrag = null;
+    justFinishedDrag = true;
+    window.setTimeout(() => { justFinishedDrag = false; }, 50);
 
     if (cy) {
       cy.nodes().removeClass('is-wire-source is-wire-target');
-      if (toolMode === 'select') {
+      if (toolMode === 'move') {
         cy.autoungrabify(false);
       }
     }
@@ -801,11 +1123,23 @@
       return;
     }
 
+    if (event.code === 'Space') {
+      if (!spacePressed) {
+        spacePressed = true;
+      }
+      event.preventDefault();
+      return;
+    }
+
     if (event.key === 'Escape') {
-      if (activeWireDrag) {
+      if (activeWireDrag || pendingWireDrag) {
         activeWireDrag = null;
+        pendingWireDrag = null;
         cy?.nodes().removeClass('is-wire-source is-wire-target');
-        if (toolMode === 'select') cy?.autoungrabify(false);
+        if (toolMode === 'move') cy?.autoungrabify(false);
+      } else if (boxSelect) {
+        boxSelect = null;
+        cy?.nodes().removeClass('is-marquee-hit');
       } else if (showAddNodePopover) {
         showAddNodePopover = false;
       } else {
@@ -815,7 +1149,12 @@
     }
 
     if (canEditCanvas && (event.key === 'w' || event.key === 'W')) {
-      setToolMode(toolMode === 'wire' ? 'select' : 'wire');
+      setToolMode('wire');
+      return;
+    }
+
+    if (event.key === 'm' || event.key === 'M') {
+      setToolMode('move');
       return;
     }
 
@@ -826,7 +1165,19 @@
       && (event.key === 'Delete' || event.key === 'Backspace')
     ) {
       event.preventDefault();
-      void disconnectEdge(selectedEdge);
+      void disconnectEdgePair(selectedEdge);
+    }
+  }
+
+  function handleWindowKeyUp(event: KeyboardEvent): void {
+    if (event.code === 'Space') {
+      spacePressed = false;
+    }
+  }
+
+  function handleCanvasContextMenu(event: MouseEvent): void {
+    if (suppressNextContextMenu || activePan) {
+      event.preventDefault();
     }
   }
 
@@ -900,24 +1251,58 @@
     }
   }
 
-  async function disconnectEdge(edge: GraphEdge): Promise<void> {
-    if (!canEditCanvas || isMutatingLinks || edge.relation === 'provenance') return;
+  async function createSingleEdge(src: GraphNode, tgt: GraphNode): Promise<GraphEdge> {
+    const rel = relationForPair(src, tgt);
+    await ApiC.post(`${src.type}/${src.id}/${rel.subModel}/${tgt.id}`, {
+      notifOnSaved: 0,
+      notifOnError: 0,
+    });
+    const newEdge: GraphEdge = {
+      id: `${rel.prefix}:${src.id}:${tgt.id}`,
+      source: src.uid,
+      target: tgt.uid,
+      relation: rel.table,
+    };
+    if (!edges.some(existing => existing.id === newEdge.id)) {
+      edges = [...edges, newEdge];
+      if (cy && cy.getElementById(newEdge.id).empty()) {
+        cy.add({
+          data: {
+            id: newEdge.id,
+            source: newEdge.source,
+            target: newEdge.target,
+            relation: newEdge.relation,
+          },
+          classes: 'edge-link',
+        });
+      }
+    }
+    return newEdge;
+  }
+
+  async function removeSingleEdge(edge: GraphEdge): Promise<void> {
     const src = nodesByUid.get(edge.source);
     const tgt = nodesByUid.get(edge.target);
     if (!src || !tgt) return;
-    if (!src.has_write_access) {
+    const rel = relationForPair(src, tgt);
+    await ApiC.delete(`${src.type}/${src.id}/${rel.subModel}/${tgt.id}`, { notifOnSaved: 0, notifOnError: 0 });
+    edges = edges.filter(e => e.id !== edge.id);
+    if (cy) {
+      cy.getElementById(edge.id).remove();
+    }
+  }
+
+  async function disconnectEdge(edge: GraphEdge): Promise<void> {
+    if (!canEditCanvas || isMutatingLinks || edge.relation === 'provenance') return;
+    const src = nodesByUid.get(edge.source);
+    if (!src?.has_write_access) {
       notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
       return;
     }
 
     isMutatingLinks = true;
     try {
-      const rel = relationForPair(src, tgt);
-      await ApiC.delete(`${src.type}/${src.id}/${rel.subModel}/${tgt.id}`, { notifOnSaved: 0 });
-      edges = edges.filter(e => e.id !== edge.id);
-      if (cy) {
-        cy.getElementById(edge.id).remove();
-      }
+      await removeSingleEdge(edge);
       if (selectedEdge?.id === edge.id) {
         selectedEdge = null;
       }
@@ -927,8 +1312,119 @@
     }
   }
 
-  async function addReverseEdge(edge: GraphEdge): Promise<void> {
-    await connectWires([edge.target], [edge.source], false);
+  async function disconnectEdgePair(edge: GraphEdge): Promise<void> {
+    if (!canEditCanvas || isMutatingLinks || edge.relation === 'provenance') return;
+    const reverseEdge = edges.find(e => e.relation !== 'provenance' && e.source === edge.target && e.target === edge.source) ?? null;
+    const targetsToDelete = [edge, ...(reverseEdge ? [reverseEdge] : [])].filter(
+      e => nodesByUid.get(e.source)?.has_write_access,
+    );
+    if (targetsToDelete.length === 0) {
+      notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+      return;
+    }
+
+    isMutatingLinks = true;
+    try {
+      for (const item of targetsToDelete) {
+        await removeSingleEdge(item);
+      }
+      selectedEdge = null;
+      cy?.elements().removeClass('is-dimmed is-highlighted');
+      notify.success();
+    } finally {
+      isMutatingLinks = false;
+    }
+  }
+
+  async function setEdgeOneWayForward(edge: GraphEdge): Promise<void> {
+    if (!canEditCanvas || isMutatingLinks || edge.relation === 'provenance') return;
+    const reverseEdge = edges.find(e => e.relation !== 'provenance' && e.source === edge.target && e.target === edge.source) ?? null;
+    if (!reverseEdge) return;
+    const tgt = nodesByUid.get(edge.target);
+    if (!tgt?.has_write_access) {
+      notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+      return;
+    }
+
+    isMutatingLinks = true;
+    try {
+      await removeSingleEdge(reverseEdge);
+      selectedEdge = edge;
+      highlightEdgePair(edge);
+      notify.success(t('graph-wire-updated', 'Wire direction updated.'));
+    } finally {
+      isMutatingLinks = false;
+    }
+  }
+
+  async function flipEdgeDirection(edge: GraphEdge): Promise<void> {
+    if (!canEditCanvas || isMutatingLinks || edge.relation === 'provenance') return;
+    const src = nodesByUid.get(edge.source);
+    const tgt = nodesByUid.get(edge.target);
+    if (!src || !tgt) return;
+
+    const reverseEdge = edges.find(e => e.relation !== 'provenance' && e.source === edge.target && e.target === edge.source) ?? null;
+
+    if (reverseEdge) {
+      // Currently bidirectional: remove forward A -> B so only B -> A remains
+      if (!src.has_write_access) {
+        notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+        return;
+      }
+      isMutatingLinks = true;
+      try {
+        await removeSingleEdge(edge);
+        selectedEdge = reverseEdge;
+        highlightEdgePair(reverseEdge);
+        notify.success(t('graph-wire-flipped', 'Wire direction flipped.'));
+      } finally {
+        isMutatingLinks = false;
+      }
+      return;
+    }
+
+    // Currently one-way A -> B: create B -> A first, then delete A -> B
+    if (!src.has_write_access || !tgt.has_write_access) {
+      notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+      return;
+    }
+
+    isMutatingLinks = true;
+    try {
+      const created = await createSingleEdge(tgt, src);
+      await removeSingleEdge(edge);
+      selectedEdge = created;
+      highlightEdgePair(created);
+      notify.success(t('graph-wire-flipped', 'Wire direction flipped.'));
+    } catch {
+      notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+    } finally {
+      isMutatingLinks = false;
+    }
+  }
+
+  async function setEdgeBidirectional(edge: GraphEdge): Promise<void> {
+    if (!canEditCanvas || isMutatingLinks || edge.relation === 'provenance') return;
+    const src = nodesByUid.get(edge.source);
+    const tgt = nodesByUid.get(edge.target);
+    if (!src || !tgt) return;
+    if (existingEdgeKeys.has(`${edge.target}->${edge.source}`)) return;
+    if (!tgt.has_write_access) {
+      notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+      return;
+    }
+
+    isMutatingLinks = true;
+    try {
+      await createSingleEdge(tgt, src);
+      selectedEdge = edge;
+      highlightEdgePair(edge);
+      notify.success(t('graph-wire-updated', 'Wire direction updated.'));
+    } catch {
+      notify.error(t('graph-no-writable-source', 'You do not have write permission on the source entry.'));
+    } finally {
+      isMutatingLinks = false;
+    }
   }
 
   function setBatchSourcesFromSelection(): void {
@@ -1190,6 +1686,7 @@
     window.addEventListener('pointermove', handleWindowPointerMove);
     window.addEventListener('pointerup', handleWindowPointerUp);
     window.addEventListener('keydown', handleWindowKeyDown);
+    window.addEventListener('keyup', handleWindowKeyUp);
   });
 
   onDestroy(() => {
@@ -1197,37 +1694,43 @@
     window.removeEventListener('pointermove', handleWindowPointerMove);
     window.removeEventListener('pointerup', handleWindowPointerUp);
     window.removeEventListener('keydown', handleWindowKeyDown);
+    window.removeEventListener('keyup', handleWindowKeyUp);
     cy?.destroy();
     cy = null;
   });
 </script>
 
-<div class='relation-graph-shell' class:is-local={mode === 'local'} class:is-wire-mode={toolMode === 'wire'}>
+<div
+  class='relation-graph-shell'
+  class:is-local={mode === 'local'}
+  class:is-wire-mode={toolMode === 'wire'}
+  class:is-space-panning={spacePressed}
+>
   <div class='graph-toolbar'>
     <div class='graph-toolbar-group'>
       {#if canEditCanvas}
-        <div class='graph-mode-segmented' role='group' aria-label={t('graph-mode-wire', 'Connect wire')}>
-          <button
-            type='button'
-            class='graph-mode-btn'
-            class:is-active={toolMode === 'select'}
-            aria-pressed={toolMode === 'select'}
-            title={t('graph-mode-select', 'Select')}
-            onclick={() => setToolMode('select')}
-          >
-            <i class='fas fa-arrow-pointer fa-fw' aria-hidden='true'></i>
-            <span>{t('graph-mode-select', 'Select')}</span>
-          </button>
+        <div class='graph-mode-segmented' role='group' aria-label={t('graph-mode-wire', 'Wire & Select')}>
           <button
             type='button'
             class='graph-mode-btn'
             class:is-active={toolMode === 'wire'}
             aria-pressed={toolMode === 'wire'}
-            title={`${t('graph-mode-wire', 'Connect wire')} (W)`}
+            title={`${t('graph-mode-wire', 'Wire & Select')} (W)`}
             onclick={() => setToolMode('wire')}
           >
             <i class='fas fa-bezier-curve fa-fw' aria-hidden='true'></i>
-            <span>{t('graph-mode-wire', 'Connect wire')}</span>
+            <span>{t('graph-mode-wire', 'Wire & Select')}</span>
+          </button>
+          <button
+            type='button'
+            class='graph-mode-btn'
+            class:is-active={toolMode === 'move'}
+            aria-pressed={toolMode === 'move'}
+            title={`${t('graph-mode-move', 'Move / Pan')} (M)`}
+            onclick={() => setToolMode('move')}
+          >
+            <i class='fas fa-up-down-left-right fa-fw' aria-hidden='true'></i>
+            <span>{t('graph-mode-move', 'Move / Pan')}</span>
           </button>
         </div>
 
@@ -1245,7 +1748,7 @@
           onclick={() => { showBatchBar = !showBatchBar; }}
         >
           <i class='fas fa-diagram-next fa-fw mr-1' aria-hidden='true'></i>
-          {t('graph-batch-wire', 'Batch wire')}
+          {t('graph-batch-wire', 'Batch wire')}{#if selectedNodeUids.length > 0}&nbsp;({selectedNodeUids.length}){/if}
         </button>
 
         {#if mode === 'global'}
@@ -1422,7 +1925,7 @@
     </div>
   </div>
 
-  {#if canEditCanvas && (showBatchBar || selectedNodeUids.length > 1)}
+  {#if canEditCanvas && showBatchBar}
     <div class='graph-batch-bar' id='graphBatchBar'>
       <div class='graph-batch-group'>
         <span class='graph-batch-pill is-source'>
@@ -1476,64 +1979,113 @@
     </div>
   {/if}
 
-  {#if toolMode === 'wire'}
+  {#if toolMode === 'wire' && canEditCanvas}
     <div class='graph-wire-banner'>
       <i class='fas fa-bezier-curve fa-fw' aria-hidden='true'></i>
-      <span>{t('graph-wire-hint', 'Drag a wire from any node to another to connect. Shift+click or Shift+drag to select multiple nodes for 1-to-N, N-to-1, or N-to-M wiring.')}</span>
+      <span>{t('graph-wire-hint', 'Drag node to node to connect (direction sets source → target). Drag empty canvas to box-select. Shift+click to toggle nodes. Click any wire to edit direction. Alt+drag node to move, Space+drag to pan.')}</span>
     </div>
   {/if}
 
-  <div class='graph-stage' bind:this={stageEl}>
+  <div
+    class='graph-stage'
+    role='application'
+    aria-label={t('graph-mode-wire', 'Wire & Select')}
+    bind:this={stageEl}
+    oncontextmenu={handleCanvasContextMenu}
+  >
     <div class='graph-canvas' bind:this={canvasEl}></div>
+
+    {#if marqueeRect}
+      <div
+        class='graph-marquee-box'
+        style={`left:${marqueeRect.left}px;top:${marqueeRect.top}px;width:${marqueeRect.width}px;height:${marqueeRect.height}px;`}
+      ></div>
+    {/if}
 
     {#if previewWirePaths.length > 0}
       <svg class='graph-wire-overlay' aria-hidden='true'>
+        <defs>
+          <marker id='graphWireArrow' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'>
+            <path class='graph-wire-head' d='M 0 1 L 10 5 L 0 9 z' />
+          </marker>
+          <marker id='graphWireArrowSnapped' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'>
+            <path class='graph-wire-head is-snapped' d='M 0 1 L 10 5 L 0 9 z' />
+          </marker>
+        </defs>
         {#each previewWirePaths as wire (wire.key)}
           <path
             class='graph-wire-path'
             class:is-snapped={wire.snapped}
             d={wire.d}
-          />
-          <circle
-            class='graph-wire-head'
-            class:is-snapped={wire.snapped}
-            cx={wire.x2}
-            cy={wire.y2}
-            r='5'
+            marker-start={wireBidirectional ? (wire.snapped ? 'url(#graphWireArrowSnapped)' : 'url(#graphWireArrow)') : undefined}
+            marker-end={wire.snapped ? 'url(#graphWireArrowSnapped)' : 'url(#graphWireArrow)'}
           />
         {/each}
       </svg>
     {/if}
 
-    {#if selectedEdge}
-      {@const edgeSrc = nodesByUid.get(selectedEdge.source)}
-      {@const edgeTgt = nodesByUid.get(selectedEdge.target)}
-      {@const canReverse = Boolean(edgeTgt?.has_write_access) && !existingEdgeKeys.has(`${selectedEdge.target}->${selectedEdge.source}`)}
+    {#if activeWireBadge}
+      <div
+        class='graph-wire-drag-badge'
+        class:is-snapped={activeWireBadge.snapped}
+        style={`left:${activeWireBadge.x}px;top:${activeWireBadge.y}px;`}
+      >
+        {activeWireBadge.text}
+      </div>
+    {/if}
+
+    {#if selectedEdgeMeta}
+      {@const { edge, src, tgt, isBidirectional, canWriteSrc, canWriteTgt } = selectedEdgeMeta}
       <div class='graph-edge-bar' role='status'>
         <span class='graph-edge-bar-label'>
-          <strong>{edgeSrc?.title ?? selectedEdge.source}</strong>
-          <i class='fas fa-arrow-right mx-2' aria-hidden='true'></i>
-          <strong>{edgeTgt?.title ?? selectedEdge.target}</strong>
+          <strong>{src?.title ?? edge.source}</strong>
+          <i class={`fas ${isBidirectional ? 'fa-arrows-left-right' : 'fa-arrow-right'} mx-2`} aria-hidden='true'></i>
+          <strong>{tgt?.title ?? edge.target}</strong>
         </span>
-        {#if canEditCanvas && selectedEdge.relation !== 'provenance'}
+        {#if canEditCanvas && edge.relation !== 'provenance'}
           <div class='graph-edge-bar-actions'>
-            {#if canReverse}
+            <div class='graph-mode-segmented' role='group' aria-label={t('graph-dir-flip', 'Flip direction')}>
               <button
                 type='button'
-                class='btn btn-sm btn-secondary'
-                disabled={isMutatingLinks}
-                onclick={() => void addReverseEdge(selectedEdge)}
+                class='graph-mode-btn'
+                class:is-active={!isBidirectional}
+                aria-pressed={!isBidirectional}
+                disabled={isMutatingLinks || (!isBidirectional) || !canWriteTgt}
+                title={t('graph-dir-forward', 'One-way')}
+                onclick={() => void setEdgeOneWayForward(edge)}
               >
-                <i class='fas fa-arrows-left-right fa-fw mr-1' aria-hidden='true'></i>
-                {t('graph-make-bidirectional', 'Add reverse wire')}
+                <i class='fas fa-arrow-right fa-fw' aria-hidden='true'></i>
+                <span>{t('graph-dir-forward', 'One-way')}</span>
               </button>
-            {/if}
-            {#if edgeSrc?.has_write_access}
+              <button
+                type='button'
+                class='graph-mode-btn'
+                disabled={isMutatingLinks || (isBidirectional ? !canWriteSrc : (!canWriteSrc || !canWriteTgt))}
+                title={t('graph-dir-flip', 'Flip direction')}
+                onclick={() => void flipEdgeDirection(edge)}
+              >
+                <i class='fas fa-arrow-left fa-fw' aria-hidden='true'></i>
+                <span>{t('graph-dir-flip', 'Flip direction')}</span>
+              </button>
+              <button
+                type='button'
+                class='graph-mode-btn'
+                class:is-active={isBidirectional}
+                aria-pressed={isBidirectional}
+                disabled={isMutatingLinks || isBidirectional || !canWriteTgt}
+                title={t('graph-dir-both', 'Both ways')}
+                onclick={() => void setEdgeBidirectional(edge)}
+              >
+                <i class='fas fa-arrows-left-right fa-fw' aria-hidden='true'></i>
+                <span>{t('graph-dir-both', 'Both ways')}</span>
+              </button>
+            </div>
+            {#if canWriteSrc || (isBidirectional && canWriteTgt)}
               <button
                 type='button'
                 class='btn btn-sm btn-danger-ghost'
                 disabled={isMutatingLinks}
-                onclick={() => void disconnectEdge(selectedEdge)}
+                onclick={() => void disconnectEdgePair(edge)}
               >
                 <i class='fas fa-link-slash fa-fw mr-1' aria-hidden='true'></i>
                 {t('graph-disconnect-wire', 'Disconnect wire')}
@@ -1545,7 +2097,10 @@
           type='button'
           class='btn btn-sm btn-ghost'
           aria-label={t('close', 'Close')}
-          onclick={() => { selectedEdge = null; }}
+          onclick={() => {
+            selectedEdge = null;
+            cy?.elements().removeClass('is-dimmed is-highlighted');
+          }}
         >
           <i class='fas fa-xmark fa-fw' aria-hidden='true'></i>
         </button>
