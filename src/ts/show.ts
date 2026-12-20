@@ -29,9 +29,12 @@ import { core } from './core';
 import { clearEntitiesSelection, selectedEntities } from './common';
 import { on } from './handlers';
 import { initTomSelectFilters } from './tomSelectFilters';
+import { readStorage, writeStorage } from './localStorage';
 
 let debounceTimer: number | undefined;
 let entityListSvComponent: Record<string, unknown> | null = null;
+let currentDisplayMode = 'it';
+const ANON_DISPLAY_MODE_KEY = 'anon_display_mode';
 const initialUrlParams = new URLSearchParams(window.location.search);
 const initialQ = initialUrlParams.get('q') ?? '';
 initialUrlParams.delete('q');
@@ -359,7 +362,12 @@ document.addEventListener('DOMContentLoaded', () => {
   // can't have await at top level, so wrap it
   void (async (): Promise<void> => {
     const me = await getMe();
-    displayEntities(String(me['display_mode'] ?? 'it'), getPreferredOrder(me), getPreferredSort(me));
+    const savedAnonMode = core.isAnon ? readStorage(ANON_DISPLAY_MODE_KEY) : null;
+    currentDisplayMode = savedAnonMode === 'tb' || savedAnonMode === 'it'
+      ? savedAnonMode
+      : String(me['display_mode'] ?? 'it');
+    document.getElementById('realContainer')?.classList.toggle('max-width-70', currentDisplayMode === 'it');
+    displayEntities(currentDisplayMode, getPreferredOrder(me), getPreferredSort(me));
   })();
 
   preventReactiveSearchFormSubmit();
@@ -790,12 +798,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // TOGGLE DISPLAY
   on('toggle-items-layout', async () => {
-    let target = 'it';
     const me = await getMe();
-    if (me['display_mode'] === 'it') {
-      target = 'tb';
+    if (core.isAnon) {
+      const target = currentDisplayMode === 'it' ? 'tb' : 'it';
+      currentDisplayMode = target;
+      writeStorage(ANON_DISPLAY_MODE_KEY, target);
+      document.getElementById('realContainer')?.classList.toggle('max-width-70', target === 'it');
+      displayEntities(target, getPreferredOrder(me), getPreferredSort(me));
+      return;
     }
+
+    const target = me['display_mode'] === 'it' ? 'tb' : 'it';
     ApiC.patch(`${Model.User}/me`, { notifOnSaved: 0, display_mode: target}).then(resp => resp.json()).then(json => {
+      currentDisplayMode = target;
       document.getElementById('realContainer')?.classList.toggle('max-width-70', target === 'it');
       displayEntities(target, getPreferredOrder(json), getPreferredSort(json));
     });

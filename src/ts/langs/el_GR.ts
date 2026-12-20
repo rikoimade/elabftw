@@ -250,6 +250,8 @@ const t = {
     "team-switcher-experiments": "Πειράματα",
     "team-switcher-filter": "Filter teams",
     "team-switcher-member": "Member",
+    "team-switcher-my-experiments": "Τα πειράματά μου",
+    "team-switcher-my-resources": "Οι πόροι μου",
     "team-switcher-no-results": "No matching teams.",
     "team-switcher-other-teams": "Other teams",
     "team-switcher-pin": "Pin team",

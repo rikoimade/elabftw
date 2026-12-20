@@ -74,7 +74,7 @@
   cursor: pointer;
   display: inline-flex;
   flex: 1;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   gap: 5px;
   justify-content: center;
   padding: 4px 6px;
@@ -161,7 +161,7 @@
 }
 
 .team-card-name {
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -312,13 +312,13 @@
   background: transparent;
   border: 0;
   border-radius: 4px;
-  color: var(--sidebar-icon);
+  color: var(--sidebar-fg);
   cursor: pointer;
   display: flex;
-  font-size: 0.78rem;
+  font-size: 0.9rem;
   font-weight: 700;
   gap: 6px;
-  padding: 4px 6px;
+  padding: 5px 6px;
   text-align: left;
   width: 100%;
 
@@ -410,7 +410,7 @@
   cursor: pointer;
   display: flex;
   flex: 1;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   gap: 7px;
   min-width: 0;
   padding: 5px 4px;

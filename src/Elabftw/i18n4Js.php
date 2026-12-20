@@ -296,6 +296,8 @@ final class i18n4Js
             'team-switcher-experiments' => ngettext('Experiment', 'Experiments', 2),
             'team-switcher-filter' => _('Filter teams'),
             'team-switcher-member' => _('Member'),
+            'team-switcher-my-experiments' => _('My experiments'),
+            'team-switcher-my-resources' => _('My resources'),
             'team-switcher-no-results' => _('No matching teams.'),
             'team-switcher-other-teams' => _('Other teams'),
             'team-switcher-pin' => _('Pin team'),

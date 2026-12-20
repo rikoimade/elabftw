@@ -250,6 +250,8 @@ const t = {
     "team-switcher-experiments": "Experiências",
     "team-switcher-filter": "Filter teams",
     "team-switcher-member": "Member",
+    "team-switcher-my-experiments": "As minhas experiências",
+    "team-switcher-my-resources": "Os meus recursos",
     "team-switcher-no-results": "No matching teams.",
     "team-switcher-other-teams": "Other teams",
     "team-switcher-pin": "Pin team",

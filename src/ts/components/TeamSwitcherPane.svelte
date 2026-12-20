@@ -61,7 +61,9 @@
 
   const QUICK_DESTINATIONS = [
     { path: '/dashboard.php', key: 'team-switcher-dashboard', fallback: 'Dashboard', icon: 'fa-gauge-high' },
+    { path: '/experiments.php?scope=1', key: 'team-switcher-my-experiments', fallback: 'My experiments', icon: 'fa-user' },
     { path: '/experiments.php', key: 'team-switcher-experiments', fallback: 'Experiments', icon: 'fa-flask' },
+    { path: '/database.php?scope=1', key: 'team-switcher-my-resources', fallback: 'My resources', icon: 'fa-user' },
     { path: '/database.php', key: 'team-switcher-resources', fallback: 'Resources', icon: 'fa-cubes-stacked' },
   ] as const;
 
@@ -196,7 +198,7 @@
     }
 
     if (teamId === currentTeamId) {
-      if (targetPath && window.location.pathname !== targetPath) {
+      if (targetPath && `${window.location.pathname}${window.location.search}` !== targetPath) {
         window.location.assign(targetPath);
       }
       return;

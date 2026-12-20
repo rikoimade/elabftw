@@ -250,6 +250,8 @@ const t = {
     "team-switcher-experiments": "실험",
     "team-switcher-filter": "Filter teams",
     "team-switcher-member": "Member",
+    "team-switcher-my-experiments": "내 실험",
+    "team-switcher-my-resources": "내 리소스",
     "team-switcher-no-results": "No matching teams.",
     "team-switcher-other-teams": "Other teams",
     "team-switcher-pin": "Pin team",
