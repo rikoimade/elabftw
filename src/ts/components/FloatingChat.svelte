@@ -29,13 +29,29 @@
     content: string;
     timestamp: string;
     references?: ChatReference[];
+    providerLabel?: string;
+    model?: string;
     isError?: boolean;
+  }
+
+  interface ChatProviderDescriptor {
+    id: string;
+    label: string;
+    protocol: 'ollama' | 'openai' | 'builtin';
+    url: string;
+    host: string;
+    reachable: boolean;
+    models: string[];
+    default_model: string;
   }
 
   interface ChatStatusResponse {
     mode: 'builtin' | 'llm';
     provider_configured: boolean;
+    default_provider?: string;
+    default_model?: string;
     model: string;
+    providers?: ChatProviderDescriptor[];
     user_name: string;
     team_id: number;
   }
@@ -43,9 +59,28 @@
   interface ChatApiResponse {
     reply: string;
     mode: 'builtin' | 'llm';
+    provider?: string;
+    provider_label?: string;
     model: string;
     references?: ChatReference[];
     context_entity?: ChatReference | null;
+  }
+
+  interface ChatModelsResponse {
+    reachable: boolean;
+    provider: string;
+    protocol: 'ollama' | 'openai';
+    models: string[];
+    default_model: string;
+  }
+
+  interface StoredProviderPrefs {
+    providerId: string;
+    presetModels: Record<string, string>;
+    customProtocol: 'openai' | 'ollama';
+    customUrl: string;
+    customApiKey: string;
+    customModel: string;
   }
 
   interface PageContext {
@@ -57,13 +92,16 @@
   }
 
   interface InlineSegment {
-    kind: 'text' | 'bold' | 'code';
+    kind: 'text' | 'bold' | 'italic' | 'code';
     text: string;
   }
 
   type RichBlock =
     | { kind: 'code'; text: string }
+    | { kind: 'heading'; segments: InlineSegment[] }
+    | { kind: 'hr' }
     | { kind: 'list'; items: InlineSegment[][] }
+    | { kind: 'olist'; items: InlineSegment[][] }
     | { kind: 'paragraph'; segments: InlineSegment[] };
 
   const MAX_STORED_MESSAGES = 50;
@@ -71,14 +109,69 @@
 
   const isEnabled = core.isAuth && !core.isAnon;
   const storageKey = `elab_floating_chat_v1_u${core.currentUserid}_t${core.currentTeam}`;
+  const providerStorageKey = `elab_floating_chat_provider_v1_u${core.currentUserid}_t${core.currentTeam}`;
 
   let isOpen = $state(false);
   let isExpanded = $state(false);
   let isSending = $state(false);
   let hasUnread = $state(false);
   let statusLoaded = $state(false);
-  let chatMode = $state<'builtin' | 'llm'>('builtin');
-  let chatModel = $state('elabftw-builtin');
+  let showSettings = $state(false);
+  let isFetchingModels = $state(false);
+  let providerFeedback = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  let showApiKey = $state(false);
+
+  let providers = $state<ChatProviderDescriptor[]>([
+    {
+      id: 'one-north',
+      label: 'one-north',
+      protocol: 'ollama',
+      url: 'http://172.20.69.81:11434',
+      host: '172.20.69.81',
+      reachable: false,
+      models: [],
+      default_model: '',
+    },
+    {
+      id: 'two-north',
+      label: 'two-north',
+      protocol: 'ollama',
+      url: 'http://172.20.69.69:11434',
+      host: '172.20.69.69',
+      reachable: false,
+      models: [],
+      default_model: '',
+    },
+    {
+      id: 'three-north',
+      label: 'three-north',
+      protocol: 'ollama',
+      url: 'http://172.20.68.250:11434',
+      host: '172.20.68.250',
+      reachable: false,
+      models: [],
+      default_model: '',
+    },
+    {
+      id: 'builtin',
+      label: 'Built-in (Offline)',
+      protocol: 'builtin',
+      url: '',
+      host: '',
+      reachable: true,
+      models: ['elabftw-builtin'],
+      default_model: 'elabftw-builtin',
+    },
+  ]);
+
+  let hasStoredProviderPref = false;
+  let selectedProviderId = $state('builtin');
+  let presetModels = $state<Record<string, string>>({});
+  let customProtocol = $state<'openai' | 'ollama'>('openai');
+  let customUrl = $state('');
+  let customApiKey = $state('');
+  let customModel = $state('');
+  let customFetchedModels = $state<string[]>([]);
 
   let inputText = $state('');
   let messages = $state<ChatMessage[]>([]);
@@ -98,6 +191,48 @@
     const val = i18next.t(key, params ?? {});
     return val && val !== key ? val : fallback;
   }
+
+  let selectedProvider = $derived(
+    providers.find(p => p.id === selectedProviderId) ?? null,
+  );
+
+  let isCustomSelected = $derived(selectedProviderId === 'custom');
+
+  let activeModel = $derived.by((): string => {
+    if (selectedProviderId === 'builtin') {
+      return 'elabftw-builtin';
+    }
+    if (selectedProviderId === 'custom') {
+      return customModel.trim();
+    }
+    const stored = presetModels[selectedProviderId];
+    if (stored && selectedProvider && (selectedProvider.models.length === 0 || selectedProvider.models.includes(stored))) {
+      return stored;
+    }
+    return selectedProvider?.default_model ?? selectedProvider?.models[0] ?? '';
+  });
+
+  let isLlmActive = $derived(selectedProviderId !== 'builtin');
+
+  let providerReady = $derived.by((): boolean => {
+    if (selectedProviderId === 'builtin') return true;
+    if (selectedProviderId === 'custom') {
+      return customUrl.trim() !== '' && customModel.trim() !== '';
+    }
+    return Boolean(selectedProvider?.reachable && activeModel !== '');
+  });
+
+  let headerBadgeLabel = $derived.by((): string => {
+    if (selectedProviderId === 'builtin') {
+      return t('chat-mode-builtin', 'Built-in');
+    }
+    if (selectedProviderId === 'custom') {
+      const m = customModel.trim();
+      return m !== '' ? `Custom · ${m}` : t('chat-provider-custom', 'Custom provider');
+    }
+    const label = selectedProvider?.label ?? selectedProviderId;
+    return activeModel !== '' ? `${label} · ${activeModel}` : label;
+  });
 
   function detectBasePageContext(): PageContext {
     const pathParts = window.location.pathname.split('/').filter(Boolean);
@@ -162,9 +297,23 @@
 
   let quickPrompts = $derived.by((): string[] => {
     if (includeContext && hasEntityContext) {
+      if (isLlmActive) {
+        return [
+          t('chat-prompt-summarize', 'Summarize this entry'),
+          t('chat-prompt-next-steps', 'Suggest next steps'),
+          t('chat-prompt-links', 'Show linked entries'),
+          t('chat-prompt-recent', 'Show recent entries'),
+        ];
+      }
       return [
         t('chat-prompt-summarize', 'Summarize this entry'),
         t('chat-prompt-links', 'Show linked entries'),
+        t('chat-prompt-recent', 'Show recent entries'),
+        t('chat-prompt-folders', 'List folders'),
+      ];
+    }
+    if (isLlmActive) {
+      return [
         t('chat-prompt-recent', 'Show recent entries'),
         t('chat-prompt-folders', 'List folders'),
       ];
@@ -191,6 +340,23 @@
         if (typeof ui?.isOpen === 'boolean') isOpen = ui.isOpen;
         if (typeof ui?.isExpanded === 'boolean') isExpanded = ui.isExpanded;
       }
+      const rawProvider = localStorage.getItem(providerStorageKey);
+      if (rawProvider) {
+        const pref = JSON.parse(rawProvider) as Partial<StoredProviderPrefs>;
+        if (typeof pref.providerId === 'string' && pref.providerId !== '') {
+          selectedProviderId = pref.providerId;
+          hasStoredProviderPref = true;
+        }
+        if (pref.presetModels && typeof pref.presetModels === 'object') {
+          presetModels = { ...pref.presetModels };
+        }
+        if (pref.customProtocol === 'ollama' || pref.customProtocol === 'openai') {
+          customProtocol = pref.customProtocol;
+        }
+        if (typeof pref.customUrl === 'string') customUrl = pref.customUrl;
+        if (typeof pref.customApiKey === 'string') customApiKey = pref.customApiKey;
+        if (typeof pref.customModel === 'string') customModel = pref.customModel;
+      }
     } catch {
       // Ignore malformed storage entries
     }
@@ -212,15 +378,135 @@
     }
   }
 
-  async function fetchChatStatus(): Promise<void> {
-    if (statusLoaded) return;
+  function persistProviderPrefs(): void {
+    try {
+      const payload: StoredProviderPrefs = {
+        providerId: selectedProviderId,
+        presetModels,
+        customProtocol,
+        customUrl,
+        customApiKey,
+        customModel,
+      };
+      localStorage.setItem(providerStorageKey, JSON.stringify(payload));
+      hasStoredProviderPref = true;
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  function selectProvider(providerId: string): void {
+    selectedProviderId = providerId;
+    providerFeedback = null;
+    if (providerId !== 'custom' && providerId !== 'builtin') {
+      const descriptor = providers.find(p => p.id === providerId);
+      if (descriptor && descriptor.default_model !== '' && !presetModels[providerId]) {
+        presetModels = { ...presetModels, [providerId]: descriptor.default_model };
+      }
+    }
+    persistProviderPrefs();
+  }
+
+  function selectPresetModel(modelName: string): void {
+    presetModels = { ...presetModels, [selectedProviderId]: modelName };
+    persistProviderPrefs();
+  }
+
+  async function fetchChatStatus(force = false): Promise<void> {
+    if (statusLoaded && !force) return;
     try {
       const data = await ApiC.getJson<ChatStatusResponse>(Model.Chat, { notifOnError: 0 });
-      chatMode = data.mode === 'llm' ? 'llm' : 'builtin';
-      chatModel = data.model || 'elabftw-builtin';
+      if (Array.isArray(data.providers) && data.providers.length > 0) {
+        providers = data.providers;
+      }
+
+      const defaultProviderId = data.default_provider || (data.mode === 'llm' ? 'env' : 'builtin');
+
+      if (!hasStoredProviderPref) {
+        selectedProviderId = defaultProviderId;
+        if (data.default_model && defaultProviderId !== 'builtin') {
+          presetModels = { ...presetModels, [defaultProviderId]: data.default_model };
+        }
+      } else if (selectedProviderId !== 'custom') {
+        const current = providers.find(p => p.id === selectedProviderId);
+        if (!current) {
+          selectedProviderId = defaultProviderId;
+        } else if (current.default_model !== '' && (!presetModels[selectedProviderId] || (current.models.length > 0 && !current.models.includes(presetModels[selectedProviderId])))) {
+          presetModels = { ...presetModels, [selectedProviderId]: current.default_model };
+        }
+      }
+
       statusLoaded = true;
     } catch {
-      // Keep default built-in badge
+      // Keep current state
+    }
+  }
+
+  async function fetchModelsForSelectedProvider(): Promise<void> {
+    if (isFetchingModels) return;
+    providerFeedback = null;
+
+    const reqProvider: Record<string, unknown> = { id: selectedProviderId };
+    if (selectedProviderId === 'custom') {
+      if (customUrl.trim() === '') {
+        providerFeedback = { kind: 'error', text: t('chat-provider-url', 'Base URL') + ' is required.' };
+        return;
+      }
+      reqProvider['protocol'] = customProtocol;
+      reqProvider['url'] = customUrl.trim();
+      if (customApiKey.trim() !== '') {
+        reqProvider['api_key'] = customApiKey.trim();
+      }
+    }
+
+    isFetchingModels = true;
+    try {
+      const response = await ApiC.post(Model.Chat, {
+        operation: 'list_models',
+        provider: reqProvider,
+        notifOnSaved: 0,
+        notifOnError: 0,
+      });
+      const data = (await response.json()) as ChatModelsResponse;
+      const modelList = Array.isArray(data.models) ? data.models : [];
+
+      if (selectedProviderId === 'custom') {
+        customFetchedModels = modelList;
+        if (customModel.trim() === '' && data.default_model) {
+          customModel = data.default_model;
+          persistProviderPrefs();
+        }
+        providerFeedback = {
+          kind: 'ok',
+          text: modelList.length > 0
+            ? `Connected · ${modelList.length} models`
+            : 'Connected (enter model name manually)',
+        };
+      } else {
+        providers = providers.map(p => (
+          p.id === selectedProviderId
+            ? {
+              ...p,
+              reachable: true,
+              models: modelList,
+              default_model: data.default_model || modelList[0] || p.default_model,
+            }
+            : p
+        ));
+        if (modelList.length > 0 && (!presetModels[selectedProviderId] || !modelList.includes(presetModels[selectedProviderId]))) {
+          presetModels = { ...presetModels, [selectedProviderId]: data.default_model || modelList[0] };
+          persistProviderPrefs();
+        }
+        providerFeedback = {
+          kind: 'ok',
+          text: `Connected · ${modelList.length} models`,
+        };
+      }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Connection failed';
+      providerFeedback = { kind: 'error', text: errMsg };
+    } finally {
+      isFetchingModels = false;
     }
   }
 
@@ -273,7 +559,7 @@
 
   function parseInlineSegments(line: string): InlineSegment[] {
     const segments: InlineSegment[] = [];
-    const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+    const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -286,6 +572,8 @@
         segments.push({ kind: 'bold', text: token.slice(2, -2) });
       } else if (token.startsWith('`') && token.endsWith('`')) {
         segments.push({ kind: 'code', text: token.slice(1, -1) });
+      } else if (token.startsWith('*') && token.endsWith('*')) {
+        segments.push({ kind: 'italic', text: token.slice(1, -1) });
       }
       lastIndex = regex.lastIndex;
     }
@@ -304,8 +592,9 @@
 
     while (i < lines.length) {
       const line = lines[i];
+      const trimmed = line.trim();
 
-      if (line.trim().startsWith('```')) {
+      if (trimmed.startsWith('```')) {
         const codeLines: string[] = [];
         i += 1;
         while (i < lines.length && !lines[i].trim().startsWith('```')) {
@@ -317,12 +606,24 @@
         continue;
       }
 
-      if (line.trim() === '') {
+      if (trimmed === '') {
         i += 1;
         continue;
       }
 
-      if (/^[-*]\s+/.test(line.trim())) {
+      if (/^#{1,4}\s+/.test(trimmed)) {
+        blocks.push({ kind: 'heading', segments: parseInlineSegments(trimmed.replace(/^#{1,4}\s+/, '')) });
+        i += 1;
+        continue;
+      }
+
+      if (/^([-*_])\1{2,}$/.test(trimmed)) {
+        blocks.push({ kind: 'hr' });
+        i += 1;
+        continue;
+      }
+
+      if (/^[-*]\s+/.test(trimmed)) {
         const items: InlineSegment[][] = [];
         while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
           items.push(parseInlineSegments(lines[i].trim().replace(/^[-*]\s+/, '')));
@@ -332,12 +633,25 @@
         continue;
       }
 
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const items: InlineSegment[][] = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          items.push(parseInlineSegments(lines[i].trim().replace(/^\d+\.\s+/, '')));
+          i += 1;
+        }
+        blocks.push({ kind: 'olist', items });
+        continue;
+      }
+
       const paraLines: string[] = [];
       while (
         i < lines.length
         && lines[i].trim() !== ''
         && !lines[i].trim().startsWith('```')
+        && !/^#{1,4}\s+/.test(lines[i].trim())
+        && !/^([-*_])\1{2,}$/.test(lines[i].trim())
         && !/^[-*]\s+/.test(lines[i].trim())
+        && !/^\d+\.\s+/.test(lines[i].trim())
       ) {
         paraLines.push(lines[i]);
         i += 1;
@@ -357,9 +671,37 @@
     }
   }
 
+  function buildProviderPayload(): Record<string, unknown> {
+    if (selectedProviderId === 'builtin') {
+      return { id: 'builtin' };
+    }
+    if (selectedProviderId === 'custom') {
+      const customPayload: Record<string, unknown> = {
+        id: 'custom',
+        protocol: customProtocol,
+        url: customUrl.trim(),
+        model: customModel.trim(),
+      };
+      if (customApiKey.trim() !== '') {
+        customPayload['api_key'] = customApiKey.trim();
+      }
+      return customPayload;
+    }
+    return {
+      id: selectedProviderId,
+      model: activeModel,
+    };
+  }
+
   async function sendMessage(overrideText?: string): Promise<void> {
     const text = (overrideText ?? inputText).trim();
     if (!text || isSending) return;
+
+    if (selectedProviderId === 'custom' && (customUrl.trim() === '' || customModel.trim() === '')) {
+      showSettings = true;
+      providerFeedback = { kind: 'error', text: 'Enter both Base URL and Model for your custom provider.' };
+      return;
+    }
 
     const historySnapshot = messages
       .filter(m => !m.isError)
@@ -388,6 +730,7 @@
     const payload: Record<string, unknown> = {
       message: text,
       history: historySnapshot,
+      provider: buildProviderPayload(),
       notifOnSaved: 0,
       notifOnError: 0,
     };
@@ -404,8 +747,6 @@
     try {
       const response = await ApiC.post(Model.Chat, payload);
       const data = (await response.json()) as ChatApiResponse;
-      chatMode = data.mode === 'llm' ? 'llm' : 'builtin';
-      chatModel = data.model || chatModel;
       statusLoaded = true;
 
       if (data.context_entity && pageContext.entityId === data.context_entity.id && pageContext.entityType === data.context_entity.type) {
@@ -421,6 +762,8 @@
         content: data.reply,
         timestamp: new Date().toISOString(),
         references: Array.isArray(data.references) ? data.references : [],
+        providerLabel: data.provider_label || (data.mode === 'llm' ? selectedProviderId : 'Built-in'),
+        model: data.model,
       };
       messages = [...messages, assistantMsg].slice(-MAX_STORED_MESSAGES);
       persistMessages();
@@ -530,13 +873,35 @@
             </span>
             <div class='floating-chat-title-meta'>
               <h2 class='floating-chat-title'>{t('chat-title', 'Lab Assistant')}</h2>
-              <span class='floating-chat-mode-badge' class:is-llm={chatMode === 'llm'}>
-                {chatMode === 'llm' ? chatModel : t('chat-mode-builtin', 'Built-in')}
-              </span>
+              <button
+                type='button'
+                class='floating-chat-mode-badge'
+                class:is-llm={isLlmActive}
+                class:is-ready={isLlmActive && providerReady}
+                class:is-open={showSettings}
+                title={t('chat-provider-settings', 'Provider & model settings')}
+                aria-expanded={showSettings}
+                onclick={() => { showSettings = !showSettings; }}
+              >
+                <span class='floating-chat-status-dot' aria-hidden='true'></span>
+                <span class='floating-chat-mode-label'>{headerBadgeLabel}</span>
+                <i class={`fas ${showSettings ? 'fa-chevron-up' : 'fa-chevron-down'} floating-chat-mode-caret`} aria-hidden='true'></i>
+              </button>
             </div>
           </div>
 
           <div class='floating-chat-header-actions'>
+            <button
+              type='button'
+              class='floating-chat-icon-btn'
+              class:is-active={showSettings}
+              title={t('chat-provider-settings', 'Provider & model settings')}
+              aria-label={t('chat-provider-settings', 'Provider & model settings')}
+              aria-pressed={showSettings}
+              onclick={() => { showSettings = !showSettings; }}
+            >
+              <i class='fas fa-sliders fa-fw' aria-hidden='true'></i>
+            </button>
             <button
               type='button'
               class='floating-chat-icon-btn'
@@ -567,6 +932,233 @@
             </button>
           </div>
         </header>
+
+        {#if showSettings}
+          <div class='floating-chat-settings'>
+            <div class='floating-chat-settings-header'>
+              <span class='floating-chat-settings-title'>{t('chat-provider', 'AI provider')}</span>
+              <button
+                type='button'
+                class='floating-chat-settings-refresh'
+                disabled={isFetchingModels}
+                title={t('chat-provider-refresh', 'Refresh models')}
+                onclick={() => void fetchChatStatus(true)}
+              >
+                <i class={`fas fa-arrows-rotate ${isFetchingModels ? 'fa-spin' : ''} fa-fw`} aria-hidden='true'></i>
+              </button>
+            </div>
+
+            <div class='floating-chat-provider-grid' role='radiogroup' aria-label={t('chat-provider', 'AI provider')}>
+              {#each providers as prov (prov.id)}
+                <button
+                  type='button'
+                  class='floating-chat-provider-card'
+                  class:is-selected={selectedProviderId === prov.id}
+                  class:is-offline={prov.protocol === 'ollama' && !prov.reachable}
+                  role='radio'
+                  aria-checked={selectedProviderId === prov.id}
+                  onclick={() => selectProvider(prov.id)}
+                >
+                  <span class='floating-chat-provider-card-top'>
+                    <span
+                      class='floating-chat-provider-dot'
+                      class:is-online={prov.reachable}
+                      aria-hidden='true'
+                    ></span>
+                    <span class='floating-chat-provider-name'>{prov.label}</span>
+                  </span>
+                  <span class='floating-chat-provider-sub'>
+                    {#if prov.protocol === 'ollama'}
+                      {prov.host} · {prov.reachable ? `${prov.models.length}` : t('chat-provider-offline', 'Offline')}
+                    {:else if prov.protocol === 'openai'}
+                      {prov.default_model}
+                    {:else}
+                      No external LLM
+                    {/if}
+                  </span>
+                </button>
+              {/each}
+
+              <button
+                type='button'
+                class='floating-chat-provider-card'
+                class:is-selected={isCustomSelected}
+                role='radio'
+                aria-checked={isCustomSelected}
+                onclick={() => selectProvider('custom')}
+              >
+                <span class='floating-chat-provider-card-top'>
+                  <i class='fas fa-plug floating-chat-provider-plug' aria-hidden='true'></i>
+                  <span class='floating-chat-provider-name'>{t('chat-provider-custom', 'Custom provider')}</span>
+                </span>
+                <span class='floating-chat-provider-sub'>
+                  {customUrl.trim() !== '' ? customProtocol.toUpperCase() : 'OpenAI / Ollama'}
+                </span>
+              </button>
+            </div>
+
+            {#if selectedProvider && selectedProvider.protocol === 'ollama'}
+              <div class='floating-chat-settings-field'>
+                <label class='floating-chat-settings-label' for='chatPresetModelSelect'>
+                  {t('chat-provider-model', 'Model')}
+                </label>
+                <div class='floating-chat-settings-inline'>
+                  <select
+                    id='chatPresetModelSelect'
+                    class='floating-chat-select'
+                    value={activeModel}
+                    disabled={selectedProvider.models.length === 0}
+                    onchange={(e) => selectPresetModel((e.currentTarget as HTMLSelectElement).value)}
+                  >
+                    {#if selectedProvider.models.length === 0}
+                      <option value=''>{t('chat-provider-offline', 'Offline')}</option>
+                    {:else}
+                      {#each selectedProvider.models as modelName (modelName)}
+                        <option value={modelName}>{modelName}</option>
+                      {/each}
+                    {/if}
+                  </select>
+                  <button
+                    type='button'
+                    class='floating-chat-small-btn'
+                    disabled={isFetchingModels}
+                    title={t('chat-provider-refresh', 'Refresh models')}
+                    onclick={() => void fetchModelsForSelectedProvider()}
+                  >
+                    <i class={`fas fa-arrows-rotate ${isFetchingModels ? 'fa-spin' : ''} fa-fw`} aria-hidden='true'></i>
+                  </button>
+                </div>
+              </div>
+            {:else if isCustomSelected}
+              <div class='floating-chat-settings-field'>
+                <span class='floating-chat-settings-label'>{t('chat-provider-protocol', 'Protocol')}</span>
+                <div class='floating-chat-protocol-toggle'>
+                  <button
+                    type='button'
+                    class='floating-chat-protocol-btn'
+                    class:is-active={customProtocol === 'openai'}
+                    onclick={() => { customProtocol = 'openai'; providerFeedback = null; persistProviderPrefs(); }}
+                  >
+                    OpenAI-compatible
+                  </button>
+                  <button
+                    type='button'
+                    class='floating-chat-protocol-btn'
+                    class:is-active={customProtocol === 'ollama'}
+                    onclick={() => { customProtocol = 'ollama'; providerFeedback = null; persistProviderPrefs(); }}
+                  >
+                    Ollama
+                  </button>
+                </div>
+              </div>
+
+              <div class='floating-chat-settings-field'>
+                <label class='floating-chat-settings-label' for='chatCustomUrlInput'>
+                  {t('chat-provider-url', 'Base URL')}
+                </label>
+                <input
+                  id='chatCustomUrlInput'
+                  type='url'
+                  class='floating-chat-input'
+                  bind:value={customUrl}
+                  placeholder={customProtocol === 'ollama' ? 'http://172.20.x.x:11434' : 'https://api.openai.com/v1'}
+                  oninput={() => { providerFeedback = null; persistProviderPrefs(); }}
+                />
+              </div>
+
+              <div class='floating-chat-settings-field'>
+                <div class='floating-chat-settings-label-row'>
+                  <label class='floating-chat-settings-label' for='chatCustomKeyInput'>
+                    {t('chat-provider-api-key', 'API key (optional)')}
+                  </label>
+                  <span class='floating-chat-settings-note'>{t('chat-provider-api-key-note', 'Saved only in this browser')}</span>
+                </div>
+                <div class='floating-chat-settings-inline'>
+                  <input
+                    id='chatCustomKeyInput'
+                    type={showApiKey ? 'text' : 'password'}
+                    class='floating-chat-input'
+                    autocomplete='off'
+                    bind:value={customApiKey}
+                    placeholder='sk-...'
+                    oninput={() => persistProviderPrefs()}
+                  />
+                  <button
+                    type='button'
+                    class='floating-chat-small-btn'
+                    title={showApiKey ? 'Hide key' : 'Show key'}
+                    aria-label={showApiKey ? 'Hide key' : 'Show key'}
+                    onclick={() => { showApiKey = !showApiKey; }}
+                  >
+                    <i class={`fas ${showApiKey ? 'fa-eye-slash' : 'fa-eye'} fa-fw`} aria-hidden='true'></i>
+                  </button>
+                </div>
+              </div>
+
+              <div class='floating-chat-settings-field'>
+                <label class='floating-chat-settings-label' for='chatCustomModelInput'>
+                  {t('chat-provider-model', 'Model')}
+                </label>
+                <div class='floating-chat-settings-inline'>
+                  <input
+                    id='chatCustomModelInput'
+                    type='text'
+                    class='floating-chat-input'
+                    bind:value={customModel}
+                    placeholder={customProtocol === 'ollama' ? 'llama3.2:latest' : 'gpt-4o-mini'}
+                    oninput={() => persistProviderPrefs()}
+                  />
+                  <button
+                    type='button'
+                    class='floating-chat-small-btn floating-chat-fetch-btn'
+                    disabled={isFetchingModels || customUrl.trim() === ''}
+                    onclick={() => void fetchModelsForSelectedProvider()}
+                  >
+                    <i class={`fas ${isFetchingModels ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-down'} fa-fw`} aria-hidden='true'></i>
+                    <span>{t('chat-provider-fetch', 'Fetch models')}</span>
+                  </button>
+                </div>
+
+                {#if customFetchedModels.length > 0}
+                  <select
+                    class='floating-chat-select floating-chat-select-mt'
+                    aria-label={t('chat-provider-model', 'Model')}
+                    value={customFetchedModels.includes(customModel) ? customModel : ''}
+                    onchange={(e) => {
+                      const val = (e.currentTarget as HTMLSelectElement).value;
+                      if (val !== '') {
+                        customModel = val;
+                        persistProviderPrefs();
+                      }
+                    }}
+                  >
+                    <option value=''>Pick from fetched models ({customFetchedModels.length})…</option>
+                    {#each customFetchedModels as modelName (modelName)}
+                      <option value={modelName}>{modelName}</option>
+                    {/each}
+                  </select>
+                {/if}
+              </div>
+            {/if}
+
+            {#if providerFeedback}
+              <div class='floating-chat-settings-feedback' class:is-error={providerFeedback.kind === 'error'}>
+                <i class={`fas ${providerFeedback.kind === 'error' ? 'fa-circle-exclamation' : 'fa-circle-check'} fa-fw`} aria-hidden='true'></i>
+                <span>{providerFeedback.text}</span>
+              </div>
+            {/if}
+
+            <div class='floating-chat-settings-footer'>
+              <button
+                type='button'
+                class='floating-chat-done-btn'
+                onclick={() => { showSettings = false; }}
+              >
+                {t('chat-provider-done', 'Done')}
+              </button>
+            </div>
+          </div>
+        {/if}
 
         <div class='floating-chat-context-bar'>
           <button
@@ -627,6 +1219,22 @@
                   {#each parseMessageBlocks(msg.content) as block, bi (bi)}
                     {#if block.kind === 'code'}
                       <pre class='floating-chat-codeblock'><code>{block.text}</code></pre>
+                    {:else if block.kind === 'hr'}
+                      <hr class='floating-chat-hr' />
+                    {:else if block.kind === 'heading'}
+                      <p class='floating-chat-heading'>
+                        {#each block.segments as seg, si (si)}
+                          {#if seg.kind === 'bold'}
+                            <strong>{seg.text}</strong>
+                          {:else if seg.kind === 'italic'}
+                            <em>{seg.text}</em>
+                          {:else if seg.kind === 'code'}
+                            <code class='floating-chat-inline-code'>{seg.text}</code>
+                          {:else}
+                            {seg.text}
+                          {/if}
+                        {/each}
+                      </p>
                     {:else if block.kind === 'list'}
                       <ul class='floating-chat-list'>
                         {#each block.items as item, ii (ii)}
@@ -634,6 +1242,8 @@
                             {#each item as seg, si (si)}
                               {#if seg.kind === 'bold'}
                                 <strong>{seg.text}</strong>
+                              {:else if seg.kind === 'italic'}
+                                <em>{seg.text}</em>
                               {:else if seg.kind === 'code'}
                                 <code class='floating-chat-inline-code'>{seg.text}</code>
                               {:else}
@@ -643,11 +1253,31 @@
                           </li>
                         {/each}
                       </ul>
+                    {:else if block.kind === 'olist'}
+                      <ol class='floating-chat-olist'>
+                        {#each block.items as item, ii (ii)}
+                          <li>
+                            {#each item as seg, si (si)}
+                              {#if seg.kind === 'bold'}
+                                <strong>{seg.text}</strong>
+                              {:else if seg.kind === 'italic'}
+                                <em>{seg.text}</em>
+                              {:else if seg.kind === 'code'}
+                                <code class='floating-chat-inline-code'>{seg.text}</code>
+                              {:else}
+                                {seg.text}
+                              {/if}
+                            {/each}
+                          </li>
+                        {/each}
+                      </ol>
                     {:else}
                       <p class='floating-chat-para'>
                         {#each block.segments as seg, si (si)}
                           {#if seg.kind === 'bold'}
                             <strong>{seg.text}</strong>
+                          {:else if seg.kind === 'italic'}
+                            <em>{seg.text}</em>
                           {:else if seg.kind === 'code'}
                             <code class='floating-chat-inline-code'>{seg.text}</code>
                           {:else}
@@ -683,6 +1313,11 @@
 
                 <div class='floating-chat-msg-footer'>
                   <time class='floating-chat-time'>{formatTime(msg.timestamp)}</time>
+                  {#if msg.role === 'assistant' && !msg.isError && msg.model}
+                    <span class='floating-chat-msg-model'>
+                      {msg.providerLabel && msg.model !== 'elabftw-builtin' ? `${msg.providerLabel} · ${msg.model}` : (msg.providerLabel ?? msg.model)}
+                    </span>
+                  {/if}
                   {#if msg.role === 'assistant' && !msg.isError}
                     <button
                       type='button'

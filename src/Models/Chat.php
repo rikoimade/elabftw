@@ -25,9 +25,11 @@ use Elabftw\Models\Users\Users;
 use Elabftw\Params\Guard;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Promise\Utils as PromiseUtils;
 use JsonException;
 use Override;
 use PDO;
+use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\HttpFoundation\InputBag;
 use Throwable;
 
@@ -36,9 +38,11 @@ use function array_key_exists;
 use function array_map;
 use function array_merge;
 use function array_slice;
+use function array_unique;
 use function array_values;
 use function count;
 use function explode;
+use function filter_var;
 use function html_entity_decode;
 use function implode;
 use function in_array;
@@ -48,24 +52,36 @@ use function is_string;
 use function json_decode;
 use function mb_strlen;
 use function mb_substr;
+use function parse_url;
 use function preg_match;
 use function preg_replace;
+use function preg_split;
 use function rtrim;
+use function sort;
 use function sprintf;
+use function str_contains;
 use function str_ends_with;
 use function strcmp;
 use function strip_tags;
 use function strtolower;
+use function substr;
 use function trim;
 use function usort;
+
+use const FILTER_VALIDATE_URL;
+use const PHP_URL_HOST;
+use const PHP_URL_SCHEME;
+use const SORT_NATURAL;
+use const SORT_FLAG_CASE;
 
 /**
  * Context-aware floating Lab Assistant chat model.
  *
- * Works out of the box with a built-in permission-filtered eLabFTW lab assistant
- * (summarizing the active entry, inspecting links, listing folders, searching readable entries)
- * and seamlessly upgrades to any OpenAI-compatible LLM (OpenAI, Ollama, LiteLLM, vLLM)
- * when ELAB_AI_API_URL is configured in the environment.
+ * Supports:
+ * - Preset LAN Ollama cluster nodes (one-north, two-north, three-north) with live model discovery
+ * - User-specified custom providers (OpenAI-compatible or Ollama)
+ * - Server environment LLM configuration (ELAB_AI_API_URL / ELAB_AI_API_KEY / ELAB_AI_MODEL)
+ * - Built-in offline permission-filtered eLabFTW assistant fallback
  */
 final class Chat extends AbstractRest
 {
@@ -77,7 +93,69 @@ final class Chat extends AbstractRest
 
     public const int MAX_EXCERPT_LENGTH = 900;
 
+    public const int MAX_LLM_ACTIVE_EXCERPT_LENGTH = 4000;
+
+    public const int MAX_PROVIDER_URL_LENGTH = 512;
+
+    /**
+     * Preset Ollama cluster providers.
+     *
+     * @var array<string, array{id: string, label: string, protocol: 'ollama', url: string, host: string}>
+     */
+    public const array OLLAMA_PRESETS = array(
+        'one-north' => array(
+            'id' => 'one-north',
+            'label' => 'one-north',
+            'protocol' => 'ollama',
+            'url' => 'http://172.20.69.81:11434',
+            'host' => '172.20.69.81',
+        ),
+        'two-north' => array(
+            'id' => 'two-north',
+            'label' => 'two-north',
+            'protocol' => 'ollama',
+            'url' => 'http://172.20.69.69:11434',
+            'host' => '172.20.69.69',
+        ),
+        'three-north' => array(
+            'id' => 'three-north',
+            'label' => 'three-north',
+            'protocol' => 'ollama',
+            'url' => 'http://172.20.68.250:11434',
+            'host' => '172.20.68.250',
+        ),
+    );
+
     private const string DEFAULT_MODEL = 'gpt-4o-mini';
+
+    /** @var list<string> */
+    private const array PREFERRED_OLLAMA_MODELS = array(
+        'gemma4:e4b',
+        'gemma4:latest',
+        'qwen2.5:14b',
+        'qwen4:latest',
+        'llama3.2:latest',
+        'llama3.1:8b',
+        'gemma3:12b',
+        'gemma3:4b',
+        'mistral:latest',
+    );
+
+    /** @var list<string> */
+    private const array RETRIEVAL_STOP_WORDS = array(
+        'the', 'and', 'for', 'with', 'this', 'that', 'from', 'have', 'has', 'had', 'what', 'which',
+        'who', 'when', 'where', 'why', 'how', 'can', 'could', 'would', 'should', 'will', 'shall',
+        'please', 'about', 'into', 'onto', 'over', 'under', 'between', 'through', 'during', 'before',
+        'after', 'above', 'below', 'more', 'most', 'some', 'such', 'only', 'than', 'then', 'there',
+        'here', 'their', 'them', 'they', 'your', 'yours', 'mine', 'ours', 'just', 'like', 'also',
+        'very', 'much', 'many', 'make', 'made', 'does', 'did', 'done', 'being', 'been', 'were',
+        'show', 'list', 'tell', 'give', 'help', 'find', 'search', 'look', 'lookup', 'query',
+        'summarize', 'summarise', 'summary', 'explain', 'describe', 'details', 'detail', 'overview',
+        'inspect', 'check', 'compare', 'suggest', 'draft', 'write', 'create', 'entry', 'entries',
+        'experiment', 'experiments', 'resource', 'resources', 'item', 'items', 'recent', 'latest',
+        'newest', 'folder', 'folders', 'directory', 'directories', 'link', 'links', 'linked',
+        'connected', 'relation', 'relations', 'notebook', 'elabftw', 'today', 'yesterday',
+    );
 
     private string $resolvedApiUrl;
 
@@ -87,6 +165,12 @@ final class Chat extends AbstractRest
 
     private string $resolvedSystemPrompt;
 
+    /** @var array<string, array{id: string, label: string, protocol: 'ollama', url: string, host: string}> */
+    private array $ollamaPresets;
+
+    /**
+     * @param array<string, array{id: string, label: string, protocol: 'ollama', url: string, host: string}>|null $ollamaPresets
+     */
     public function __construct(
         public Users $requester,
         private ?Client $httpClient = null,
@@ -94,6 +178,7 @@ final class Chat extends AbstractRest
         ?string $apiKey = null,
         ?string $model = null,
         ?string $systemPrompt = null,
+        ?array $ollamaPresets = null,
     ) {
         parent::__construct();
         $this->resolvedApiUrl = rtrim($apiUrl ?? Env::asString('ELAB_AI_API_URL'), '/');
@@ -101,6 +186,7 @@ final class Chat extends AbstractRest
         $configuredModel = trim($model ?? Env::asString('ELAB_AI_MODEL'));
         $this->resolvedModel = $configuredModel !== '' ? $configuredModel : self::DEFAULT_MODEL;
         $this->resolvedSystemPrompt = trim($systemPrompt ?? Env::asString('ELAB_AI_SYSTEM_PROMPT'));
+        $this->ollamaPresets = $ollamaPresets ?? self::OLLAMA_PRESETS;
     }
 
     #[Override]
@@ -113,19 +199,65 @@ final class Chat extends AbstractRest
     public function readAll(?QueryParamsInterface $queryParams = null): array
     {
         $this->ensureAuthenticatedUser();
-        $isLlm = $this->isLlmConfigured();
+
+        $providers = $this->probeOllamaPresets();
+
+        if ($this->isEnvLlmConfigured()) {
+            $providers[] = array(
+                'id' => 'env',
+                'label' => 'Server Default',
+                'protocol' => 'openai',
+                'url' => '',
+                'host' => '',
+                'reachable' => true,
+                'models' => array($this->resolvedModel),
+                'default_model' => $this->resolvedModel,
+            );
+        }
+
+        $providers[] = array(
+            'id' => 'builtin',
+            'label' => 'Built-in (Offline)',
+            'protocol' => 'builtin',
+            'url' => '',
+            'host' => '',
+            'reachable' => true,
+            'models' => array('elabftw-builtin'),
+            'default_model' => 'elabftw-builtin',
+        );
+
+        $defaultProvider = 'builtin';
+        $defaultModel = 'elabftw-builtin';
+
+        if ($this->isEnvLlmConfigured()) {
+            $defaultProvider = 'env';
+            $defaultModel = $this->resolvedModel;
+        } else {
+            foreach ($providers as $provider) {
+                if ($provider['protocol'] === 'ollama' && $provider['reachable'] && $provider['default_model'] !== '') {
+                    $defaultProvider = $provider['id'];
+                    $defaultModel = $provider['default_model'];
+                    break;
+                }
+            }
+        }
+
+        $isLlm = $defaultProvider !== 'builtin';
 
         return array(
             'mode' => $isLlm ? 'llm' : 'builtin',
             'provider_configured' => $isLlm,
-            'model' => $isLlm ? $this->resolvedModel : 'elabftw-builtin',
+            'default_provider' => $defaultProvider,
+            'default_model' => $defaultModel,
+            'model' => $defaultModel,
+            'providers' => $providers,
             'user_name' => (string) ($this->requester->userData['fullname'] ?? ''),
             'team_id' => $this->requester->getTeam(),
         );
     }
 
     /**
-     * Handle a chat turn from the floating chat interface.
+     * Handle a chat turn or provider model-discovery request from the floating chat interface.
      *
      * @param array<string, mixed> $reqBody
      * @return array<string, mixed>
@@ -133,6 +265,10 @@ final class Chat extends AbstractRest
     public function chat(array $reqBody): array
     {
         $this->ensureAuthenticatedUser();
+
+        if (($reqBody['operation'] ?? null) === 'list_models') {
+            return $this->listModelsForProvider($reqBody);
+        }
 
         $message = trim(Guard::getNonEmptyStringValueOfRequiredParam('message', $reqBody));
         if ($message === '') {
@@ -146,12 +282,13 @@ final class Chat extends AbstractRest
 
         $history = $this->parseHistory($reqBody['history'] ?? array());
         $context = is_array($reqBody['context'] ?? null) ? $reqBody['context'] : array();
+        $providerConfig = $this->resolveProviderSelection($reqBody['provider'] ?? null);
 
         $activeEntity = $this->resolveActiveEntity($context);
         $selectedEntities = $this->resolveSelectedEntities($context);
 
-        if ($this->isLlmConfigured()) {
-            return $this->callExternalLlm($message, $history, $context, $activeEntity, $selectedEntities);
+        if ($providerConfig['mode'] === 'llm') {
+            return $this->callExternalLlm($providerConfig, $message, $history, $context, $activeEntity, $selectedEntities);
         }
 
         return $this->runBuiltinAssistant($message, $activeEntity, $selectedEntities);
@@ -164,9 +301,416 @@ final class Chat extends AbstractRest
         }
     }
 
-    private function isLlmConfigured(): bool
+    private function isEnvLlmConfigured(): bool
     {
         return $this->resolvedApiUrl !== '';
+    }
+
+    /**
+     * Probe preset Ollama nodes in parallel for reachability and installed models.
+     *
+     * @return list<array{id: string, label: string, protocol: string, url: string, host: string, reachable: bool, models: list<string>, default_model: string}>
+     */
+    private function probeOllamaPresets(): array
+    {
+        if ($this->ollamaPresets === array()) {
+            return array();
+        }
+
+        $client = $this->httpClient ?? new Client(array('timeout' => 2.0, 'connect_timeout' => 1.5));
+        $promises = array();
+        foreach ($this->ollamaPresets as $id => $preset) {
+            $promises[$id] = $client->getAsync(rtrim($preset['url'], '/') . '/api/tags');
+        }
+
+        $settled = PromiseUtils::settle($promises)->wait();
+        $providers = array();
+
+        foreach ($this->ollamaPresets as $id => $preset) {
+            $models = array();
+            $reachable = false;
+            $outcome = $settled[$id] ?? null;
+
+            if (is_array($outcome) && ($outcome['state'] ?? '') === 'fulfilled' && ($outcome['value'] ?? null) instanceof ResponseInterface) {
+                $parsed = $this->parseOllamaTagsBody((string) $outcome['value']->getBody());
+                if ($parsed !== null) {
+                    $reachable = true;
+                    $models = $parsed;
+                }
+            }
+
+            $providers[] = array(
+                'id' => $preset['id'],
+                'label' => $preset['label'],
+                'protocol' => $preset['protocol'],
+                'url' => $preset['url'],
+                'host' => $preset['host'],
+                'reachable' => $reachable,
+                'models' => $models,
+                'default_model' => $this->pickDefaultOllamaModel($models),
+            );
+        }
+
+        return $providers;
+    }
+
+    /**
+     * Test connection and fetch available models for a preset or custom provider.
+     *
+     * @param array<string, mixed> $reqBody
+     * @return array{reachable: bool, provider: string, protocol: string, models: list<string>, default_model: string}
+     */
+    private function listModelsForProvider(array $reqBody): array
+    {
+        $rawProvider = is_array($reqBody['provider'] ?? null) ? $reqBody['provider'] : array();
+        $providerId = is_string($rawProvider['id'] ?? null) ? trim($rawProvider['id']) : '';
+
+        if ($providerId === '') {
+            throw new ImproperActionException('Provider id is required.');
+        }
+
+        if (array_key_exists($providerId, $this->ollamaPresets)) {
+            $preset = $this->ollamaPresets[$providerId];
+            $models = $this->fetchOllamaModels($preset['url'], '');
+            return array(
+                'reachable' => true,
+                'provider' => $preset['id'],
+                'protocol' => 'ollama',
+                'models' => $models,
+                'default_model' => $this->pickDefaultOllamaModel($models),
+            );
+        }
+
+        if ($providerId === 'custom') {
+            $rawUrl = is_string($rawProvider['url'] ?? null) ? $rawProvider['url'] : '';
+            $url = $this->validateProviderUrl($rawUrl);
+            $protocol = $this->parseCustomProtocol($rawProvider['protocol'] ?? 'openai');
+            $apiKey = is_string($rawProvider['api_key'] ?? null) ? trim($rawProvider['api_key']) : '';
+
+            if ($protocol === 'ollama') {
+                $models = $this->fetchOllamaModels($url, $apiKey);
+                return array(
+                    'reachable' => true,
+                    'provider' => 'custom',
+                    'protocol' => 'ollama',
+                    'models' => $models,
+                    'default_model' => $this->pickDefaultOllamaModel($models),
+                );
+            }
+
+            $models = $this->fetchOpenAiModels($url, $apiKey);
+            return array(
+                'reachable' => true,
+                'provider' => 'custom',
+                'protocol' => 'openai',
+                'models' => $models,
+                'default_model' => $models[0] ?? '',
+            );
+        }
+
+        throw new ImproperActionException('Model listing is only supported for Ollama presets and custom providers.');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function fetchOllamaModels(string $rawUrl, string $apiKey): array
+    {
+        $baseUrl = $this->normalizeOllamaBaseUrl($rawUrl);
+        $client = $this->httpClient ?? new Client(array('timeout' => 8.0, 'connect_timeout' => 4.0));
+        $headers = array('Accept' => 'application/json');
+        if ($apiKey !== '') {
+            $headers['Authorization'] = 'Bearer ' . $apiKey;
+        }
+
+        try {
+            $response = $client->get($baseUrl . '/api/tags', array('headers' => $headers));
+            $models = $this->parseOllamaTagsBody((string) $response->getBody());
+        } catch (GuzzleException $e) {
+            throw new ImproperActionException(sprintf('Could not reach Ollama server: %s', $e->getMessage()));
+        }
+
+        if ($models === null) {
+            throw new ImproperActionException('Invalid response from Ollama /api/tags endpoint.');
+        }
+
+        return $models;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function fetchOpenAiModels(string $rawUrl, string $apiKey): array
+    {
+        $baseUrl = $this->normalizeOpenAiBaseUrl($rawUrl);
+        $client = $this->httpClient ?? new Client(array('timeout' => 8.0, 'connect_timeout' => 4.0));
+        $headers = array('Accept' => 'application/json');
+        if ($apiKey !== '') {
+            $headers['Authorization'] = 'Bearer ' . $apiKey;
+        }
+
+        try {
+            $response = $client->get($baseUrl . '/models', array('headers' => $headers));
+            $decoded = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        } catch (GuzzleException|JsonException $e) {
+            throw new ImproperActionException(sprintf('Could not fetch models from provider: %s', $e->getMessage()));
+        }
+
+        if (!is_array($decoded)) {
+            throw new ImproperActionException('Invalid response from provider /models endpoint.');
+        }
+
+        $items = is_array($decoded['data'] ?? null)
+            ? $decoded['data']
+            : (is_array($decoded['models'] ?? null) ? $decoded['models'] : array());
+
+        $models = array();
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $id = is_string($item['id'] ?? null)
+                ? trim($item['id'])
+                : (is_string($item['name'] ?? null) ? trim($item['name']) : '');
+            if ($id !== '') {
+                $models[] = $id;
+            }
+        }
+
+        $models = array_values(array_unique($models));
+        sort($models, SORT_NATURAL | SORT_FLAG_CASE);
+        return $models;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function parseOllamaTagsBody(string $body): ?array
+    {
+        try {
+            $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return null;
+        }
+
+        if (!is_array($decoded) || !is_array($decoded['models'] ?? null)) {
+            return null;
+        }
+
+        $all = array();
+        $chatOnly = array();
+        foreach ($decoded['models'] as $entry) {
+            if (!is_array($entry) || !is_string($entry['name'] ?? null)) {
+                continue;
+            }
+            $name = trim($entry['name']);
+            if ($name === '') {
+                continue;
+            }
+            $all[] = $name;
+            if (!$this->isEmbeddingModelName($name)) {
+                $chatOnly[] = $name;
+            }
+        }
+
+        $selected = $chatOnly !== array() ? $chatOnly : $all;
+        $selected = array_values(array_unique($selected));
+        sort($selected, SORT_NATURAL | SORT_FLAG_CASE);
+        return $selected;
+    }
+
+    private function isEmbeddingModelName(string $name): bool
+    {
+        $lower = strtolower($name);
+        return str_contains($lower, 'embed')
+            || str_contains($lower, 'bge-')
+            || str_contains($lower, 'minilm')
+            || str_contains($lower, 'rerank');
+    }
+
+    /**
+     * @param list<string> $models
+     */
+    private function pickDefaultOllamaModel(array $models): string
+    {
+        foreach (self::PREFERRED_OLLAMA_MODELS as $preferred) {
+            if (in_array($preferred, $models, true)) {
+                return $preferred;
+            }
+        }
+        return $models[0] ?? '';
+    }
+
+    /**
+     * Resolve which provider should handle a chat turn.
+     *
+     * @return array{mode: 'builtin'|'llm', id: string, label: string, protocol: 'builtin'|'ollama'|'openai', url: string, api_key: string, model: string}
+     */
+    private function resolveProviderSelection(mixed $rawProvider): array
+    {
+        // Backward-compatible default when caller does not specify a provider
+        if (!is_array($rawProvider) || $rawProvider === array()) {
+            if ($this->isEnvLlmConfigured()) {
+                return array(
+                    'mode' => 'llm',
+                    'id' => 'env',
+                    'label' => 'Server Default',
+                    'protocol' => 'openai',
+                    'url' => $this->resolvedApiUrl,
+                    'api_key' => $this->resolvedApiKey,
+                    'model' => $this->resolvedModel,
+                );
+            }
+            return array(
+                'mode' => 'builtin',
+                'id' => 'builtin',
+                'label' => 'Built-in',
+                'protocol' => 'builtin',
+                'url' => '',
+                'api_key' => '',
+                'model' => 'elabftw-builtin',
+            );
+        }
+
+        $id = is_string($rawProvider['id'] ?? null) ? trim($rawProvider['id']) : '';
+        $requestedModel = is_string($rawProvider['model'] ?? null) ? trim($rawProvider['model']) : '';
+
+        if ($id === '' || $id === 'builtin') {
+            return array(
+                'mode' => 'builtin',
+                'id' => 'builtin',
+                'label' => 'Built-in',
+                'protocol' => 'builtin',
+                'url' => '',
+                'api_key' => '',
+                'model' => 'elabftw-builtin',
+            );
+        }
+
+        if ($id === 'env') {
+            if (!$this->isEnvLlmConfigured()) {
+                throw new ImproperActionException('Server default AI provider is not configured.');
+            }
+            return array(
+                'mode' => 'llm',
+                'id' => 'env',
+                'label' => 'Server Default',
+                'protocol' => 'openai',
+                'url' => $this->resolvedApiUrl,
+                'api_key' => $this->resolvedApiKey,
+                'model' => $requestedModel !== '' ? $requestedModel : $this->resolvedModel,
+            );
+        }
+
+        if (array_key_exists($id, $this->ollamaPresets)) {
+            $preset = $this->ollamaPresets[$id];
+            $model = $requestedModel;
+            if ($model === '') {
+                $available = $this->fetchOllamaModels($preset['url'], '');
+                $model = $this->pickDefaultOllamaModel($available);
+            }
+            if ($model === '') {
+                throw new ImproperActionException(sprintf('No chat models found on Ollama server %s.', $preset['label']));
+            }
+            return array(
+                'mode' => 'llm',
+                'id' => $preset['id'],
+                'label' => $preset['label'],
+                'protocol' => 'ollama',
+                'url' => $preset['url'],
+                'api_key' => '',
+                'model' => $model,
+            );
+        }
+
+        if ($id === 'custom') {
+            $rawUrl = is_string($rawProvider['url'] ?? null) ? $rawProvider['url'] : '';
+            $url = $this->validateProviderUrl($rawUrl);
+            $protocol = $this->parseCustomProtocol($rawProvider['protocol'] ?? 'openai');
+            $apiKey = is_string($rawProvider['api_key'] ?? null) ? trim($rawProvider['api_key']) : '';
+            if ($requestedModel === '') {
+                throw new ImproperActionException('Please specify a model name for your custom provider.');
+            }
+            $host = (string) (parse_url($url, PHP_URL_HOST) ?? 'Custom');
+            return array(
+                'mode' => 'llm',
+                'id' => 'custom',
+                'label' => $host,
+                'protocol' => $protocol,
+                'url' => $url,
+                'api_key' => $apiKey,
+                'model' => $requestedModel,
+            );
+        }
+
+        throw new ImproperActionException(sprintf('Unknown AI provider "%s".', $id));
+    }
+
+    /**
+     * @return 'ollama'|'openai'
+     */
+    private function parseCustomProtocol(mixed $raw): string
+    {
+        $val = is_string($raw) ? strtolower(trim($raw)) : 'openai';
+        return match ($val) {
+            'ollama' => 'ollama',
+            'openai', 'openai-compatible', '' => 'openai',
+            default => throw new ImproperActionException('Unsupported custom provider protocol. Use "openai" or "ollama".'),
+        };
+    }
+
+    private function validateProviderUrl(string $rawUrl): string
+    {
+        $url = rtrim(trim($rawUrl), '/');
+        if ($url === '') {
+            throw new ImproperActionException('Provider URL is required.');
+        }
+        if (mb_strlen($url) > self::MAX_PROVIDER_URL_LENGTH) {
+            throw new ImproperActionException('Provider URL is too long.');
+        }
+        if (filter_var($url, FILTER_VALIDATE_URL) === false) {
+            throw new ImproperActionException('Provider URL must be a valid http:// or https:// URL.');
+        }
+        $scheme = strtolower((string) (parse_url($url, PHP_URL_SCHEME) ?? ''));
+        $host = (string) (parse_url($url, PHP_URL_HOST) ?? '');
+        if (!in_array($scheme, array('http', 'https'), true) || $host === '') {
+            throw new ImproperActionException('Provider URL must use http:// or https:// with a valid hostname.');
+        }
+        return $url;
+    }
+
+    private function normalizeOllamaBaseUrl(string $url): string
+    {
+        $clean = rtrim(trim($url), '/');
+        foreach (array('/v1/chat/completions', '/api/chat', '/api/tags', '/api/generate', '/v1') as $suffix) {
+            if (str_ends_with(strtolower($clean), $suffix)) {
+                $clean = rtrim(substr($clean, 0, -mb_strlen($suffix)), '/');
+                break;
+            }
+        }
+        return $clean;
+    }
+
+    private function normalizeOpenAiBaseUrl(string $url): string
+    {
+        $clean = rtrim(trim($url), '/');
+        foreach (array('/chat/completions', '/models') as $suffix) {
+            if (str_ends_with(strtolower($clean), $suffix)) {
+                $clean = rtrim(substr($clean, 0, -mb_strlen($suffix)), '/');
+                break;
+            }
+        }
+        return $clean;
+    }
+
+    private function cleanLlmReply(string $raw): string
+    {
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return '';
+        }
+        $stripped = trim((string) preg_replace('/<think>[\s\S]*?<\/think>/i', '', $trimmed));
+        return $stripped !== '' ? $stripped : $trimmed;
     }
 
     /**
@@ -267,6 +811,7 @@ final class Chat extends AbstractRest
     }
 
     /**
+     * @param array{mode: 'builtin'|'llm', id: string, label: string, protocol: 'builtin'|'ollama'|'openai', url: string, api_key: string, model: string} $provider
      * @param list<array{role: string, content: string}> $history
      * @param array<string, mixed> $context
      * @param array<string, mixed>|null $activeEntity
@@ -274,6 +819,7 @@ final class Chat extends AbstractRest
      * @return array<string, mixed>
      */
     private function callExternalLlm(
+        array $provider,
         string $message,
         array $history,
         array $context,
@@ -283,7 +829,13 @@ final class Chat extends AbstractRest
         $systemLines = array(
             $this->resolvedSystemPrompt !== ''
                 ? $this->resolvedSystemPrompt
-                : 'You are the eLabFTW Lab Assistant. Help the researcher concisely and accurately using the provided laboratory notebook context. Never fabricate data that is not in the context.',
+                : implode(' ', array(
+                    'You are the eLabFTW Lab Assistant, an intelligent scientific assistant embedded inside the user\'s electronic lab notebook.',
+                    'Ground every statement about the user\'s experiments, resources, measurements, links, and folders strictly in the provided laboratory notebook context.',
+                    'Never fabricate notebook entries, IDs, or experimental results that are not in the context.',
+                    'When giving general scientific advice, troubleshooting, or next-step suggestions, clearly distinguish them from recorded notebook data.',
+                    'Cite notebook entries by title and #ID when referencing them. Keep responses well-structured, concise, and helpful.',
+                )),
             sprintf(
                 'Current user: %s (team ID %d).',
                 (string) ($this->requester->userData['fullname'] ?? 'Researcher'),
@@ -297,17 +849,64 @@ final class Chat extends AbstractRest
         }
 
         $references = array();
+        $seenUids = array();
+
         if ($activeEntity !== null) {
-            $systemLines[] = $this->formatEntityForPrompt('Active entry', $activeEntity);
+            $systemLines[] = $this->formatEntityForPrompt('Active entry', $activeEntity, true);
+            $seenUids[(string) $activeEntity['uid']] = true;
             $references[] = $this->toReferenceCard($activeEntity);
+
+            $links = $this->fetchEntityLinks(EntityType::from((string) $activeEntity['type']), (int) $activeEntity['id']);
+            $linkLines = array();
+            if ($links['outgoing'] !== array()) {
+                $linkLines[] = 'Links to: ' . implode(', ', array_map(
+                    static fn(array $n): string => sprintf('%s (%s #%d)', (string) $n['title'], (string) $n['type'], (int) $n['id']),
+                    array_slice($links['outgoing'], 0, 8),
+                ));
+            }
+            if ($links['incoming'] !== array()) {
+                $linkLines[] = 'Linked from: ' . implode(', ', array_map(
+                    static fn(array $n): string => sprintf('%s (%s #%d)', (string) $n['title'], (string) $n['type'], (int) $n['id']),
+                    array_slice($links['incoming'], 0, 8),
+                ));
+            }
+            if ($linkLines !== array()) {
+                $systemLines[] = "Active entry links:\n" . implode("\n", $linkLines);
+            }
         }
 
         foreach ($selectedEntities as $selected) {
-            if ($activeEntity !== null && $selected['uid'] === $activeEntity['uid']) {
+            $uid = (string) $selected['uid'];
+            if (isset($seenUids[$uid])) {
                 continue;
             }
-            $systemLines[] = $this->formatEntityForPrompt('Selected graph node', $selected);
+            $seenUids[$uid] = true;
+            $systemLines[] = $this->formatEntityForPrompt('Selected graph node', $selected, false);
             $references[] = $this->toReferenceCard($selected);
+        }
+
+        // Permission-filtered notebook retrieval (RAG-lite) so the LLM can answer across the user's readable entries
+        $retrieved = $this->retrieveRelevantEntriesForLlm($message, $seenUids);
+        if ($retrieved['entries'] !== array()) {
+            $blockLines = array($retrieved['heading'] . ':');
+            foreach ($retrieved['entries'] as $entry) {
+                $blockLines[] = $this->formatEntityForPrompt('Entry', $entry, false);
+                if ($retrieved['attach_references']) {
+                    $uid = (string) $entry['uid'];
+                    if (!isset($seenUids[$uid])) {
+                        $seenUids[$uid] = true;
+                        $references[] = $this->toReferenceCard($entry);
+                    }
+                }
+            }
+            $systemLines[] = implode("\n---\n", $blockLines);
+        }
+
+        if (preg_match('/\b(folders?|director(?:y|ies)|tree|organiz(?:e|ation))\b/i', $message) === 1) {
+            $folderContext = $this->formatFoldersForPrompt();
+            if ($folderContext !== '') {
+                $systemLines[] = $folderContext;
+            }
         }
 
         $messages = array(
@@ -322,48 +921,166 @@ final class Chat extends AbstractRest
             'Content-Type' => 'application/json',
             'Accept' => 'application/json',
         );
-        if ($this->resolvedApiKey !== '') {
-            $headers['Authorization'] = 'Bearer ' . $this->resolvedApiKey;
+        if ($provider['api_key'] !== '') {
+            $headers['Authorization'] = 'Bearer ' . $provider['api_key'];
         }
 
-        $endpoint = str_ends_with($this->resolvedApiUrl, '/chat/completions')
-            ? $this->resolvedApiUrl
-            : $this->resolvedApiUrl . '/chat/completions';
+        $client = $this->httpClient ?? new Client(array('timeout' => 120.0, 'connect_timeout' => 10.0));
 
-        $client = $this->httpClient ?? new Client(array('timeout' => 45.0, 'connect_timeout' => 10.0));
+        if ($provider['protocol'] === 'ollama') {
+            $endpoint = $this->normalizeOllamaBaseUrl($provider['url']) . '/api/chat';
+            $payload = array(
+                'model' => $provider['model'],
+                'stream' => false,
+                'messages' => $messages,
+                'options' => array('temperature' => 0.3),
+            );
+        } else {
+            $endpoint = $this->normalizeOpenAiBaseUrl($provider['url']) . '/chat/completions';
+            $payload = array(
+                'model' => $provider['model'],
+                'messages' => $messages,
+                'temperature' => 0.3,
+            );
+        }
 
         try {
             $response = $client->post($endpoint, array(
                 'headers' => $headers,
-                'json' => array(
-                    'model' => $this->resolvedModel,
-                    'messages' => $messages,
-                    'temperature' => 0.3,
-                ),
+                'json' => $payload,
             ));
             $decoded = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         } catch (GuzzleException|JsonException $e) {
-            throw new ImproperActionException(sprintf('AI provider request failed: %s', $e->getMessage()));
+            throw new ImproperActionException(sprintf('AI provider (%s) request failed: %s', $provider['label'], $e->getMessage()));
         }
 
-        $reply = '';
-        if (is_array($decoded) && is_array($decoded['choices'] ?? null) && is_array($decoded['choices'][0] ?? null)) {
+        $rawReply = '';
+        if ($provider['protocol'] === 'ollama') {
+            if (is_array($decoded) && is_array($decoded['message'] ?? null) && is_string($decoded['message']['content'] ?? null)) {
+                $rawReply = $decoded['message']['content'];
+            }
+        } elseif (is_array($decoded) && is_array($decoded['choices'] ?? null) && is_array($decoded['choices'][0] ?? null)) {
             $msgObj = $decoded['choices'][0]['message'] ?? null;
             if (is_array($msgObj) && is_string($msgObj['content'] ?? null)) {
-                $reply = trim($msgObj['content']);
+                $rawReply = $msgObj['content'];
             }
         }
+
+        $reply = $this->cleanLlmReply($rawReply);
         if ($reply === '') {
-            throw new ImproperActionException('AI provider returned an empty response.');
+            throw new ImproperActionException(sprintf('AI provider (%s) returned an empty response.', $provider['label']));
         }
 
         return array(
             'reply' => $reply,
             'mode' => 'llm',
-            'model' => $this->resolvedModel,
+            'provider' => $provider['id'],
+            'provider_label' => $provider['label'],
+            'model' => $provider['model'],
             'references' => array_slice($references, 0, self::MAX_REFERENCES),
             'context_entity' => $activeEntity !== null ? $this->toReferenceCard($activeEntity) : null,
         );
+    }
+
+    /**
+     * Retrieve permission-filtered notebook entries to ground LLM answers.
+     *
+     * @param array<string, bool> $excludeUids
+     * @return array{heading: string, entries: list<array<string, mixed>>, attach_references: bool}
+     */
+    private function retrieveRelevantEntriesForLlm(string $message, array $excludeUids): array
+    {
+        $keywords = $this->extractRetrievalKeywords($message);
+        $matched = array();
+        $matchedUids = $excludeUids;
+
+        foreach (array_slice($keywords, 0, 3) as $keyword) {
+            $hits = $this->searchReadableEntries(array(EntityType::Experiments, EntityType::Items), $keyword, false, 4);
+            foreach ($hits as $hit) {
+                $uid = (string) $hit['uid'];
+                if (isset($matchedUids[$uid])) {
+                    continue;
+                }
+                $matchedUids[$uid] = true;
+                $matched[] = $hit;
+                if (count($matched) >= 5) {
+                    break 2;
+                }
+            }
+        }
+
+        if ($matched !== array()) {
+            return array(
+                'heading' => 'Relevant readable lab notebook entries matching the question',
+                'entries' => $matched,
+                'attach_references' => true,
+            );
+        }
+
+        $asksForRecent = preg_match('/\b(recent|latest|newest|overview|my experiments?|my resources?|my entries|what do i have|all experiments?|all resources?)\b/i', $message) === 1;
+        if ($asksForRecent || $excludeUids === array()) {
+            $recent = $this->searchReadableEntries(array(EntityType::Experiments, EntityType::Items), '', false, 5);
+            $filtered = array();
+            foreach ($recent as $entry) {
+                if (!isset($excludeUids[(string) $entry['uid']])) {
+                    $filtered[] = $entry;
+                }
+            }
+            return array(
+                'heading' => 'Recent readable lab notebook entries in the current team',
+                'entries' => $filtered,
+                'attach_references' => $asksForRecent,
+            );
+        }
+
+        return array(
+            'heading' => '',
+            'entries' => array(),
+            'attach_references' => false,
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function extractRetrievalKeywords(string $message): array
+    {
+        $tokens = preg_split('/[^\p{L}\p{N}_-]+/u', strtolower($message));
+        if (!is_array($tokens)) {
+            return array();
+        }
+        $keywords = array();
+        foreach ($tokens as $token) {
+            $token = trim($token, '-_');
+            if (mb_strlen($token) < 3) {
+                continue;
+            }
+            if (in_array($token, self::RETRIEVAL_STOP_WORDS, true)) {
+                continue;
+            }
+            $keywords[] = $token;
+        }
+        $keywords = array_values(array_unique($keywords));
+        usort($keywords, static fn(string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
+        return $keywords;
+    }
+
+    private function formatFoldersForPrompt(): string
+    {
+        $Folders = new Folders($this->requester);
+        $expFolders = $Folders->readAllForTeam(EntityType::Experiments);
+        $itemFolders = $Folders->readAllForTeam(EntityType::Items);
+        if ($expFolders === array() && $itemFolders === array()) {
+            return 'Team folders: none created yet.';
+        }
+        $lines = array('Team folders:');
+        foreach (array_slice($expFolders, 0, 15) as $f) {
+            $lines[] = sprintf('- [Experiments] %s (%d entries)', (string) ($f['full_path'] ?? $f['name']), (int) ($f['entry_count'] ?? 0));
+        }
+        foreach (array_slice($itemFolders, 0, 15) as $f) {
+            $lines[] = sprintf('- [Resources] %s (%d entries)', (string) ($f['full_path'] ?? $f['name']), (int) ($f['entry_count'] ?? 0));
+        }
+        return implode("\n", $lines);
     }
 
     /**
@@ -391,7 +1108,9 @@ final class Chat extends AbstractRest
                     '- **List folders** — show your team folder hierarchy and entry counts',
                     '- **Search <keyword>** — find readable experiments & resources matching a title, tag, ID, or body keyword',
                     '',
-                    'To connect an external LLM (OpenAI, Ollama, LiteLLM, or vLLM), set these environment variables on your eLabFTW container:',
+                    'To switch to an LLM, click the **Provider Settings** icon in the chat header to pick a built-in Ollama node (**one-north**, **two-north**, **three-north**) or enter your own **Custom provider** (OpenAI-compatible or Ollama).',
+                    '',
+                    'Admins can also set a server-wide default via environment variables:',
                     '```',
                     'ELAB_AI_API_URL=https://api.openai.com/v1',
                     'ELAB_AI_API_KEY=sk-...',
@@ -692,6 +1411,8 @@ final class Chat extends AbstractRest
         return array(
             'reply' => $reply,
             'mode' => 'builtin',
+            'provider' => 'builtin',
+            'provider_label' => 'Built-in',
             'model' => 'elabftw-builtin',
             'references' => array_slice($references, 0, self::MAX_REFERENCES),
             'context_entity' => $activeEntity !== null ? $this->toReferenceCard($activeEntity) : null,
@@ -842,7 +1563,8 @@ final class Chat extends AbstractRest
                 'folder_name' => $row['folder_name'] !== null ? (string) $row['folder_name'] : null,
                 'owner' => trim((string) ($row['owner'] ?? '')),
                 'tags' => $tagsById[$id] ?? array(),
-                'excerpt' => $this->toPlainExcerpt((string) ($row['body'] ?? '')),
+                'excerpt' => $this->toPlainExcerpt((string) ($row['body'] ?? ''), self::MAX_EXCERPT_LENGTH),
+                'full_text' => $this->toPlainExcerpt((string) ($row['body'] ?? ''), self::MAX_LLM_ACTIVE_EXCERPT_LENGTH),
                 'url' => sprintf('%s?mode=view&id=%d', $page, $id),
             );
         }
@@ -921,15 +1643,15 @@ final class Chat extends AbstractRest
         return array('outgoing' => $outgoing, 'incoming' => $incoming);
     }
 
-    private function toPlainExcerpt(string $rawBody): string
+    private function toPlainExcerpt(string $rawBody, int $maxLength = self::MAX_EXCERPT_LENGTH): string
     {
         if (trim($rawBody) === '') {
             return '';
         }
         $plain = html_entity_decode(strip_tags($rawBody), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $plain = trim((string) preg_replace('/\s+/u', ' ', $plain));
-        if (mb_strlen($plain) > self::MAX_EXCERPT_LENGTH) {
-            return rtrim(mb_substr($plain, 0, self::MAX_EXCERPT_LENGTH - 1)) . '…';
+        if (mb_strlen($plain) > $maxLength) {
+            return rtrim(mb_substr($plain, 0, $maxLength - 1)) . '…';
         }
         return $plain;
     }
@@ -937,7 +1659,7 @@ final class Chat extends AbstractRest
     /**
      * @param array<string, mixed> $entry
      */
-    private function formatEntityForPrompt(string $label, array $entry): string
+    private function formatEntityForPrompt(string $label, array $entry, bool $useFullText = false): string
     {
         $parts = array(
             sprintf('%s: %s (%s #%d)', $label, (string) $entry['title'], (string) $entry['type'], (int) $entry['id']),
@@ -945,17 +1667,26 @@ final class Chat extends AbstractRest
         if (!empty($entry['date'])) {
             $parts[] = 'Date: ' . (string) $entry['date'];
         }
+        if (!empty($entry['owner'])) {
+            $parts[] = 'Owner: ' . (string) $entry['owner'];
+        }
         if (!empty($entry['category_title'])) {
             $parts[] = 'Category: ' . (string) $entry['category_title'];
         }
         if (!empty($entry['status_title'])) {
             $parts[] = 'Status: ' . (string) $entry['status_title'];
         }
+        if (!empty($entry['folder_name'])) {
+            $parts[] = 'Folder: ' . (string) $entry['folder_name'];
+        }
         if (!empty($entry['tags']) && is_array($entry['tags'])) {
             $parts[] = 'Tags: ' . implode(', ', array_map(static fn(mixed $t): string => (string) $t, $entry['tags']));
         }
-        if (!empty($entry['excerpt'])) {
-            $parts[] = 'Excerpt: ' . (string) $entry['excerpt'];
+        $bodyText = $useFullText
+            ? (string) ($entry['full_text'] ?? $entry['excerpt'] ?? '')
+            : (string) ($entry['excerpt'] ?? '');
+        if ($bodyText !== '') {
+            $parts[] = 'Content: ' . $bodyText;
         }
         return implode("\n", $parts);
     }

@@ -1,11 +1,11 @@
 summary: Context-aware floating Lab Assistant chat.
 get:
   tags: ['Chat']
-  summary: Read chat assistant status and configuration metadata.
+  summary: Read chat assistant status, available Ollama presets, and discovered models.
   operationId: read-chat-status
   responses:
     '200':
-      description: Current chat assistant mode, model, and authenticated user metadata.
+      description: Current chat assistant mode, discovered providers/models, and authenticated user metadata.
       content:
         application/json:
           schema:
@@ -16,8 +16,36 @@ get:
                 enum: ['builtin', 'llm']
               provider_configured:
                 type: boolean
+              default_provider:
+                type: string
+              default_model:
+                type: string
               model:
                 type: string
+              providers:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    label:
+                      type: string
+                    protocol:
+                      type: string
+                      enum: ['ollama', 'openai', 'builtin']
+                    url:
+                      type: string
+                    host:
+                      type: string
+                    reachable:
+                      type: boolean
+                    models:
+                      type: array
+                      items:
+                        type: string
+                    default_model:
+                      type: string
               user_name:
                 type: string
               team_id:
@@ -28,11 +56,14 @@ get:
       $ref: '../components/responses/Forbidden.yaml'
 post:
   tags: ['Chat']
-  summary: Send a message to the Lab Assistant.
+  summary: Send a message to the Lab Assistant or list models for a provider.
   description: |
-    Processes a message with permission-filtered context for the active page or entry.
-    Uses the configured OpenAI-compatible LLM when `ELAB_AI_API_URL` is set, or falls back
-    to the built-in eLabFTW Lab Assistant (entry summary, links, folders, recent entries, search).
+    Processes a message with permission-filtered context for the active page, active entry,
+    linked entries, and relevant readable notebook entries. Supports preset Ollama nodes
+    (`one-north`, `two-north`, `three-north`), user-supplied custom providers (OpenAI-compatible
+    or Ollama), server environment defaults, or the built-in offline assistant.
+    When `operation` is set to `list_models`, tests connectivity and lists available models for
+    the specified preset or custom provider.
   operationId: post-chat-message
   requestBody:
     required: true
@@ -40,8 +71,10 @@ post:
       application/json:
         schema:
           type: object
-          required: ['message']
           properties:
+            operation:
+              type: string
+              enum: ['chat', 'list_models']
             message:
               type: string
               maxLength: 4000
@@ -69,9 +102,25 @@ post:
                   type: array
                   items:
                     type: string
+            provider:
+              type: object
+              properties:
+                id:
+                  type: string
+                  enum: ['one-north', 'two-north', 'three-north', 'env', 'custom', 'builtin']
+                protocol:
+                  type: string
+                  enum: ['openai', 'ollama']
+                url:
+                  type: string
+                  maxLength: 512
+                api_key:
+                  type: string
+                model:
+                  type: string
   responses:
     '201':
-      description: Assistant reply with optional clickable entry references.
+      description: Assistant reply with optional clickable entry references, or discovered model list.
       content:
         application/json:
           schema:

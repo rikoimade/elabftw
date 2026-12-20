@@ -5,7 +5,22 @@ properties:
   mode:
     type: string
     enum: ['builtin', 'llm']
+  provider:
+    type: string
+  provider_label:
+    type: string
   model:
+    type: string
+  reachable:
+    type: boolean
+  protocol:
+    type: string
+    enum: ['ollama', 'openai', 'builtin']
+  models:
+    type: array
+    items:
+      type: string
+  default_model:
     type: string
   references:
     type: array
