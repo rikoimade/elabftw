@@ -220,6 +220,11 @@
         }),
       });
 
+      if (response.headers.get('X-Elab-Need-Auth') === '1') {
+        window.location.assign('/login.php');
+        return;
+      }
+
       const payload = await response.json().catch(() => null) as { redirect_url?: string; message?: string } | null;
       if (!response.ok) {
         throw new Error(payload?.message || t('team-switcher-switch-failed', 'Unable to switch team.'));

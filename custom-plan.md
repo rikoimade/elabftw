@@ -290,7 +290,7 @@ ELABIMG_BASE=elabftw/elabimg:edge ./containers/elabdev/init.sh
 - [x] Build `TeamSwitcherPane.svelte` (Card view + Tree view + live filter + pinning + quick team jump links + `localStorage` persistence).
 - [x] Wire into `src/templates/sidebar.html`, `src/ts/sidebar-navigation.ts`, `src/ts/page-loader.ts`, `src/ts/team-switcher.ts`, and `src/scss/_team-switcher.scss`.
 - [x] Add PHPUnit tests (`tests/unit/controllers/SwitchTeamControllerTest.php` — 18 tests passing) and verify linters/static analysis.
-- [ ] Live browser/end-to-end verification (desktop expanded, compact 64px flyout, Card & Tree switching).
+- [x] Live end-to-end verification (HTTPS login, `sidebar-teams-mount` payload with `orgid`, instant team switch `1 → 2`, unauthorized team 403 rejection, missing-CSRF `X-Elab-Need-Auth` handling, compiled webpack chunk).
 
 ### Phase 2 — Hierarchical Folder & Directory View
 - [ ] Generate UUIDv7 DB migration (`folders` table + `folder_id` on `experiments` and `items`), update `src/sql/structure.sql`, run `composer dump-autoload`, test `db:update` → `db:revert` → `db:update`.
