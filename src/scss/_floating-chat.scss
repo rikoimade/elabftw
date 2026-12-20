@@ -158,6 +158,7 @@
   background: var(--chat-surface);
   border-bottom: 1px solid var(--chat-border);
   display: flex;
+  flex-shrink: 0;
   gap: 8px;
   justify-content: space-between;
   padding: 11px 14px;
@@ -290,13 +291,13 @@
 
 .floating-chat-settings {
   background: var(--chat-surface-subtle);
-  border-bottom: 1px solid var(--chat-border);
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
-  gap: 9px;
-  max-height: 68%;
+  gap: 11px;
+  min-height: 0;
   overflow-y: auto;
-  padding: 10px 14px;
+  padding: 14px;
 }
 
 .floating-chat-settings-header {
@@ -559,6 +560,8 @@
 .floating-chat-settings-footer {
   display: flex;
   justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 8px;
 }
 
 .floating-chat-done-btn {
@@ -567,9 +570,9 @@
   border-radius: 7px;
   color: var(--chat-accent-fg);
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   font-weight: 600;
-  padding: 4px 12px;
+  padding: 6px 16px;
   transition: background-color 0.14s ease;
 
   &:hover {
@@ -581,6 +584,7 @@
   background: var(--chat-surface-subtle);
   border-bottom: 1px solid var(--chat-border);
   display: flex;
+  flex-shrink: 0;
   padding: 7px 14px;
 }
 
@@ -618,9 +622,10 @@
 .floating-chat-messages {
   background: var(--chat-surface);
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 12px;
+  min-height: 0;
   overflow-y: auto;
   padding: 16px 14px;
 }
@@ -918,6 +923,7 @@
   border-top: 1px solid var(--chat-border);
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 4px;
   padding: 10px 14px 8px;
 }

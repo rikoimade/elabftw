@@ -816,7 +816,12 @@
         const active = document.activeElement;
         if (active && active.closest('.floating-chat-root')) {
           event.preventDefault();
-          void toggleOpen(false);
+          if (showSettings) {
+            showSettings = false;
+            void scrollToBottom();
+          } else {
+            void toggleOpen(false);
+          }
         }
       }
     };
@@ -881,7 +886,10 @@
                 class:is-open={showSettings}
                 title={t('chat-provider-settings', 'Provider & model settings')}
                 aria-expanded={showSettings}
-                onclick={() => { showSettings = !showSettings; }}
+                onclick={() => {
+                  showSettings = !showSettings;
+                  if (!showSettings) void scrollToBottom();
+                }}
               >
                 <span class='floating-chat-status-dot' aria-hidden='true'></span>
                 <span class='floating-chat-mode-label'>{headerBadgeLabel}</span>
@@ -898,7 +906,10 @@
               title={t('chat-provider-settings', 'Provider & model settings')}
               aria-label={t('chat-provider-settings', 'Provider & model settings')}
               aria-pressed={showSettings}
-              onclick={() => { showSettings = !showSettings; }}
+              onclick={() => {
+                showSettings = !showSettings;
+                if (!showSettings) void scrollToBottom();
+              }}
             >
               <i class='fas fa-sliders fa-fw' aria-hidden='true'></i>
             </button>
@@ -1152,15 +1163,17 @@
               <button
                 type='button'
                 class='floating-chat-done-btn'
-                onclick={() => { showSettings = false; }}
+                onclick={() => {
+                  showSettings = false;
+                  void scrollToBottom();
+                }}
               >
                 {t('chat-provider-done', 'Done')}
               </button>
             </div>
           </div>
-        {/if}
-
-        <div class='floating-chat-context-bar'>
+        {:else}
+          <div class='floating-chat-context-bar'>
           <button
             type='button'
             class='floating-chat-context-pill'
@@ -1372,8 +1385,9 @@
               <i class={`fas ${isSending ? 'fa-spinner fa-spin' : 'fa-paper-plane'} fa-fw`} aria-hidden='true'></i>
             </button>
           </div>
-          <div class='floating-chat-composer-hint'>{t('chat-hint', 'Enter to send · Shift+Enter for new line')}</div>
-        </form>
+            <div class='floating-chat-composer-hint'>{t('chat-hint', 'Enter to send · Shift+Enter for new line')}</div>
+          </form>
+        {/if}
       </section>
     {/if}
 
