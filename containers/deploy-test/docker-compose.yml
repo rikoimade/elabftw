@@ -1,0 +1,108 @@
+# Test deployment stack for the custom eLabFTW fork (Intel NUC / Linux amd64)
+#
+# Quick start:
+#   1. ./setup.sh https://<NUC-IP-OR-HOST>:3148
+#   2. docker compose pull && docker compose up -d
+#   3. Open https://<NUC-IP-OR-HOST>:3148
+#
+# To build locally on the NUC instead of pulling from GHCR:
+#   docker compose up -d --build
+
+name: elabftw-test
+
+networks:
+  elabftw-net:
+
+services:
+  web:
+    image: ${ELABFTW_IMAGE:-ghcr.io/rikoimade/elabftw:custom}
+    build:
+      context: ../..
+      dockerfile: containers/deploy-test/Dockerfile
+    container_name: elabftw-test
+    user: "${WORKER_UID:-1000}:${WORKER_GID:-1000}"
+    read_only: true
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /run:mode=755,uid=${WORKER_UID:-1000},gid=${WORKER_GID:-1000},exec,nosuid,nodev,size=64m
+
+    environment:
+      # Database
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_NAME=${DB_NAME:-elabftw}
+      - DB_USER=${DB_USER:-elabftw}
+      - DB_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
+
+      # Application
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env (run ./setup.sh)}
+      - SITE_URL=${SITE_URL:?Set SITE_URL in .env (e.g. https://192.168.1.50:3148)}
+      - AUTO_DB_INIT=true
+      - AUTO_DB_UPDATE=true
+      - DB_WAIT_TIMEOUT=120
+
+      # PHP & Timezone (180s execution time allows cold-loading larger Ollama models)
+      - PHP_TIMEZONE=${TZ:-Asia/Singapore}
+      - TZ=${TZ:-Asia/Singapore}
+      - PHP_MAX_EXECUTION_TIME=${PHP_MAX_EXECUTION_TIME:-180}
+      - MAX_PHP_MEMORY=${MAX_PHP_MEMORY:-2G}
+
+      # HTTPS: self-signed cert generated automatically for test deployments.
+      # For a reverse proxy (Caddy/Nginx/Traefik), set DISABLE_HTTPS=true and GENERATE_TLS_CERT=false.
+      - DISABLE_HTTPS=${DISABLE_HTTPS:-false}
+      - GENERATE_TLS_CERT=${GENERATE_TLS_CERT:-true}
+
+      # Optional server-wide LLM default (leave empty to use the built-in Ollama cluster presets)
+      - ELAB_AI_API_URL=${ELAB_AI_API_URL:-}
+      - ELAB_AI_API_KEY=${ELAB_AI_API_KEY:-}
+      - ELAB_AI_MODEL=${ELAB_AI_MODEL:-}
+      - ELAB_AI_SYSTEM_PROMPT=${ELAB_AI_SYSTEM_PROMPT:-}
+
+    ports:
+      - "${HTTPS_PORT:-3148}:8080"
+
+    volumes:
+      - ./data/cache:/var/cache/elabftw
+      - ./data/uploads:/var/lib/elabftw/uploads
+      - ./data/exports:/var/lib/elabftw/exports
+      # Uncomment if using your own TLS certificates (and set GENERATE_TLS_CERT=false + TLS_CERT_PATH/TLS_KEY_PATH):
+      # - ./certs:/etc/elabftw/certs:ro
+
+    networks:
+      - elabftw-net
+
+  mysql:
+    image: mysql:8.4
+    container_name: elabftw-test-mysql
+    restart: unless-stopped
+    healthcheck:
+      test: "/usr/bin/mysql --user=$$MYSQL_USER --password=$$MYSQL_PASSWORD --execute 'SHOW DATABASES;'"
+      interval: 5s
+      timeout: 5s
+      retries: 42
+    cap_drop:
+      - AUDIT_WRITE
+      - MKNOD
+      - SYS_CHROOT
+      - SETFCAP
+      - NET_RAW
+    cap_add:
+      - SYS_NICE
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      - MYSQL_DATABASE=${DB_NAME:-elabftw}
+      - MYSQL_USER=${DB_USER:-elabftw}
+      - MYSQL_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      - TZ=${TZ:-Asia/Singapore}
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+    networks:
+      - elabftw-net

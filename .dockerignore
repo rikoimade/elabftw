@@ -5,6 +5,8 @@ codemeta.json
 containers/elabimg/docker-compose-EXAMPLE.yml
 containers/cypress
 containers/elabctl
+containers/deploy-test/data
+containers/deploy-test/.env
 containers/elabtmp
 containers/mysqltmp
 containers/README.md

@@ -1,0 +1,71 @@
+name: Build custom test image (GHCR)
+
+on:
+  push:
+    branches:
+      - custom
+    paths-ignore:
+      - 'documentation/**'
+      - 'README.md'
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Extra image tag (optional, e.g. test-1)'
+        required: false
+        default: ''
+      platforms:
+        description: 'Target platform(s)'
+        required: false
+        default: 'linux/amd64'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-custom-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lowercase repository name for GHCR
+        id: meta
+        run: |
+          IMAGE_NAME="ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "image=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          TAGS="${IMAGE_NAME}:custom,${IMAGE_NAME}:sha-${SHORT_SHA}"
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAGS="${TAGS},${IMAGE_NAME}:${{ inputs.tag }}"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push custom image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: containers/deploy-test/Dockerfile
+          platforms: ${{ inputs.platforms || 'linux/amd64' }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            ELABFTW_VERSION=6.1.3
+          cache-from: type=gha,scope=custom-deploy
+          cache-to: type=gha,mode=max,scope=custom-deploy
