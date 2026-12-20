@@ -120,6 +120,8 @@ components:
       $ref: './components/schemas/event.yaml'
     folder:
       $ref: './components/schemas/folder.yaml'
+    graph:
+      $ref: './components/schemas/graph.yaml'
     experiment:
       $ref: './components/schemas/experiment.yaml'
     entity_template_editable:
@@ -270,6 +272,10 @@ paths:
     $ref: './paths/folders.yaml'
   /folders/{id}:
     $ref: './paths/folders-id.yaml'
+
+  # GRAPH
+  /graph:
+    $ref: './paths/graph.yaml'
 
   # INFO
   /info:

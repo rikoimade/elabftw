@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+
+{% block body %}
+  <div
+    id='relation-graph-root'
+    class='relation-graph-page'
+    data-mode='global'
+    data-folders='{{ foldersArr|default([])|json_encode|e('html_attr') }}'
+  >
+    <div class='alert alert-info'>{{ 'Loading'|trans }}…</div>
+  </div>
+{% endblock body %}

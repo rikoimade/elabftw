@@ -50,6 +50,7 @@ use Elabftw\Models\ExtraFieldsKeys;
 use Elabftw\Models\FavTags;
 use Elabftw\Models\Folders;
 use Elabftw\Models\GhsStatements;
+use Elabftw\Models\Graph;
 use Elabftw\Models\Idps;
 use Elabftw\Models\IdpsCerts;
 use Elabftw\Models\IdpsEndpoints;
@@ -425,6 +426,7 @@ final class Apiv2Controller extends AbstractApiController
             ApiEndpoint::FavTags => new FavTags($this->requester, $this->id),
             ApiEndpoint::Folders => new Folders($this->requester, $this->id),
             ApiEndpoint::GhsStatements => new GhsStatements(),
+            ApiEndpoint::Graph => new Graph($this->requester),
             ApiEndpoint::Reports => new ReportsHandler($this->requester),
             ApiEndpoint::StorageUnits => new StorageUnits($this->requester, Config::getConfig()->configArr['inventory_require_edit_rights'] === '1', $this->id),
             // Temporary informational endpoint, can be removed in 5.2
@@ -644,6 +646,7 @@ final class Apiv2Controller extends AbstractApiController
             ApiEndpoint::ItemsTypes,
             ApiEndpoint::ExtraFieldsKeys,
             ApiEndpoint::Folders,
+            ApiEndpoint::Graph,
             ApiEndpoint::Users,
         );
         if (!in_array($this->endpoint, $allowedEndpoints, true)) {

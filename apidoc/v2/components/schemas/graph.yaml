@@ -1,0 +1,102 @@
+type: object
+properties:
+  nodes:
+    type: array
+    items:
+      type: object
+      properties:
+        uid:
+          type: string
+          example: "experiments:42"
+        id:
+          type: integer
+        type:
+          type: string
+          enum: ['experiments', 'items']
+        title:
+          type: string
+        custom_id:
+          type: string
+          nullable: true
+        category_title:
+          type: string
+          nullable: true
+        category_color:
+          type: string
+          nullable: true
+        status_title:
+          type: string
+          nullable: true
+        status_color:
+          type: string
+          nullable: true
+        folder_id:
+          type: integer
+          nullable: true
+        folder_name:
+          type: string
+          nullable: true
+        folder_color:
+          type: string
+          nullable: true
+        team:
+          type: integer
+        team_name:
+          type: string
+          nullable: true
+        date:
+          type: string
+          nullable: true
+        modified_at:
+          type: string
+          nullable: true
+        owner:
+          type: string
+        url:
+          type: string
+  edges:
+    type: array
+    items:
+      type: object
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+        target:
+          type: string
+        relation:
+          type: string
+          enum: ['experiments2experiments', 'experiments2items', 'items2experiments', 'items2items', 'provenance']
+  folders:
+    type: array
+    items:
+      type: object
+      properties:
+        id:
+          type: integer
+        parent_id:
+          type: integer
+          nullable: true
+        entity_type:
+          type: string
+          enum: ['experiments', 'items']
+        name:
+          type: string
+        color:
+          type: string
+          nullable: true
+        full_path:
+          type: string
+  meta:
+    type: object
+    properties:
+      node_count:
+        type: integer
+      edge_count:
+        type: integer
+      truncated:
+        type: boolean
+      center_uid:
+        type: string
+        nullable: true

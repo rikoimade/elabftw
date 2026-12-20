@@ -159,6 +159,7 @@ enum Model {
   FavTag = 'favtags',
   Folder = 'folders',
   GhsStatements = 'ghs_statements',
+  Graph = 'graph',
   Idp = 'idps',
   IdpsSources = 'idps_sources',
   ItemsStatus = 'items_status',

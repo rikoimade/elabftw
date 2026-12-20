@@ -3470,6 +3470,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/cytoscape@npm:^3.31.0":
+  version: 3.31.0
+  resolution: "@types/cytoscape@npm:3.31.0"
+  dependencies:
+    cytoscape: "npm:*"
+  checksum: 10c0/ffe838624d78cd0261e6a8691a54a883c325d9eb53fb053e7af1019bf23fd398c38a03e7de3b7104918ebb2086828bad6fbe31eefc97d743cd4dcacb81b12216
+  languageName: node
+  linkType: hard
+
 "@types/debug@npm:^4.0.0":
   version: 4.1.12
   resolution: "@types/debug@npm:4.1.12"
@@ -5785,6 +5794,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"cytoscape@npm:*, cytoscape@npm:^3.35.0":
+  version: 3.35.0
+  resolution: "cytoscape@npm:3.35.0"
+  checksum: 10c0/2c93219056fe9e1fc4313b8d05a075e716a9d54347cda7a99521d1bfa53b1a60a6078edbdb7a26376402f74dad37505272cc4ba950a0881d6cc9e88db57f0624
+  languageName: node
+  linkType: hard
+
 "d3-array@npm:2 - 3, d3-array@npm:2.10.0 - 3, d3-array@npm:2.5.0 - 3, d3-array@npm:3, d3-array@npm:^3.2.0":
   version: 3.2.4
   resolution: "d3-array@npm:3.2.4"
@@ -6501,6 +6517,7 @@ __metadata:
     "@opencloning/tg-oss-bio-parsers": "npm:^1.0.1"
     "@opencloning/tg-oss-ove": "npm:^1.0.1"
     "@types/bootstrap": "npm:^5.2.11"
+    "@types/cytoscape": "npm:^3.31.0"
     "@types/dropzone": "npm:^5.7.9"
     "@types/fancybox": "npm:^3.5.7"
     "@types/jquery": "npm:^3.5.34"
@@ -6519,6 +6536,7 @@ __metadata:
     copy-webpack-plugin: "npm:^14.0.0"
     css-loader: "npm:^7.1.5"
     cssnano: "npm:^8.0.10"
+    cytoscape: "npm:^3.35.0"
     diff-match-patch: "npm:^1.0.5"
     dompurify: "npm:^3.4.17"
     eslint: "npm:^10.14.0"

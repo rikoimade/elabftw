@@ -31,6 +31,7 @@ enum ApiEndpoint: string
     case FavTags = 'favtags';
     case Folders = 'folders';
     case GhsStatements = 'ghs_statements';
+    case Graph = 'graph';
     case Idps = 'idps';
     case IdpsSources = 'idps_sources';
     case Import = 'import';

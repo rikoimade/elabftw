@@ -67,6 +67,7 @@
     </div>
     {% endfor %}
     {% if pinnable %}
+      {{ nav.link('graph.php', 'Relation graph'|trans, 'fa-diagram-project', scriptName == 'graph.php', false) }}
       {{ nav.link('scheduler.php', 'Scheduler'|trans, 'fa-calendar-days', scriptName == 'scheduler.php', false) }}
       <div class='sidebar-quick' id='sidepanel-buttons'>
         {% for key, panel in {favtags: ['Favorite tags'|trans, 'fa-folder-tree'], todolist: ['Todolist'|trans, 'fa-list-check'], steps: ['Steps'|trans, 'fa-list-ol']} %}

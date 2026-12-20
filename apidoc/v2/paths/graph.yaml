@@ -1,0 +1,106 @@
+summary: Relation graph between experiments and resources.
+get:
+  tags: ['Graph']
+  summary: Read nodes and edges of the relation graph.
+  description: |
+    Returns permission-filtered Experiments and Resources as graph nodes along with directional
+    links between them (`experiments2experiments`, `experiments2items`, `items2experiments`,
+    `items2items`, and optional `provenance` edges). Supports both global filtered graphs and
+    local 1–3 hop neighborhoods centered on a single entry.
+  operationId: read-graph
+  parameters:
+    - name: scope
+      in: query
+      required: false
+      schema:
+        type: integer
+        enum: [1, 2, 3]
+      description: 1 = My entries, 2 = Team entries (default), 3 = All readable entries.
+    - name: types
+      in: query
+      required: false
+      schema:
+        type: string
+      description: Comma-separated entity types (`experiments`, `items`). Defaults to both.
+    - name: center_type
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: ['experiments', 'items']
+      description: Entity type of the center node for local neighborhood mode.
+    - name: center_id
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: Entity ID of the center node for local neighborhood mode.
+    - name: depth
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 3
+      description: Traversal depth in hops for local neighborhood mode (default 1).
+    - name: folder
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: Restrict global graph to entries in a specific folder ID.
+    - name: include_subfolders
+      in: query
+      required: false
+      schema:
+        type: boolean
+      description: Include descendant folders when `folder` is set.
+    - name: category
+      in: query
+      required: false
+      schema:
+        type: integer
+    - name: status
+      in: query
+      required: false
+      schema:
+        type: integer
+    - name: q
+      in: query
+      required: false
+      schema:
+        type: string
+      description: Filter nodes by title or custom ID.
+    - name: include_orphans
+      in: query
+      required: false
+      schema:
+        type: boolean
+      description: Include entries with no links in global graph mode.
+    - name: include_provenance
+      in: query
+      required: false
+      schema:
+        type: boolean
+      description: Include dashed provenance edges (`created_from_id`).
+    - name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1500
+      description: Maximum number of nodes returned (default 300).
+  responses:
+    '200':
+      description: Graph nodes, edges, folders metadata, and summary meta.
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas/graph.yaml'
+    '400':
+      $ref: '../components/responses/BadRequest.yaml'
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+    '404':
+      $ref: '../components/responses/NotFound.yaml'

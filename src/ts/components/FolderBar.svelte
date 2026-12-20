@@ -206,6 +206,14 @@
         {/if}
 
         {#if !isAnon && activeFolderId !== null}
+          <a
+            class='btn btn-sm btn-ghost'
+            href={`/graph.php?folder=${activeFolderId}`}
+            title={t('graph-open-folder', 'View in graph')}
+          >
+            <i class='fas fa-diagram-project fa-fw mr-1' aria-hidden='true'></i>
+            {t('graph-open-folder', 'View in graph')}
+          </a>
           <button type='button' class='btn btn-sm btn-secondary' onclick={requestCreateSubfolder}>
             <i class='fas fa-folder-plus fa-fw mr-1' aria-hidden='true'></i>
             {t('folder-new-subfolder', 'New subfolder')}

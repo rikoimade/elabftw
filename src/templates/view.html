@@ -217,6 +217,23 @@
   {% include 'links.html' %}
 {% endif %}
 
+{% if Entity.entityType.value in ['experiments', 'items'] and (Entity.entityData.experiments_links or Entity.entityData.items_links or Entity.entityData.related_experiments_links or Entity.entityData.related_items_links) %}
+  <details class='entity-local-graph-details'>
+    <summary class='btn btn-sm btn-secondary'>
+      <i class='fas fa-diagram-project fa-fw mr-1' aria-hidden='true'></i>{{ 'View relation graph'|trans }}
+    </summary>
+    <div
+      id='entity-local-graph'
+      class='mt-2'
+      data-center-type='{{ Entity.entityType.value }}'
+      data-center-id='{{ Entity.id }}'
+    >
+      <div class='alert alert-info mb-0'>{{ 'Loading'|trans }}…</div>
+    </div>
+  </details>
+  <hr>
+{% endif %}
+
 {% if not App.isAnonymous() %}
 
   {# same for storage #}

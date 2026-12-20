@@ -303,16 +303,16 @@ ELABIMG_BASE=elabftw/elabimg:edge ./containers/elabdev/init.sh
 - [x] Add PHPUnit tests (`tests/unit/models/FoldersTest.php` — 6 tests / 31 assertions passing), verify `psalm`, `phpstan`, `php-cs-fixer`, `csslint`, `jslint`, `twigcs`, and live browser flows on `dashboard.php`, `experiments.php`, and `database.php`.
 
 ### Phase 3 — Interactive Relation Graph View
-- [ ] Implement `Elabftw\Models\Graph`, `ApiEndpoint::Graph`, `GraphController`, `web/graph.php`, `src/templates/graph.html`, OpenAPI v2 spec, and sidebar link (restart container for nginx allowlist).
-- [ ] Install `cytoscape` (+ layout plugin if desired) via `docker exec elabftw yarn add -D ...`.
-- [ ] Build `RelationGraph.svelte` + `GraphInspector.svelte` + `src/ts/graph.ts` (lazy-loaded chunk).
-- [ ] Add local 1–2 hop graph button/panel on entity `view` pages (`experiments.php?mode=view`, `database.php?mode=view`).
-- [ ] Add PHPUnit permission & traversal tests + verify in browser.
+- [x] Implement `Elabftw\Models\Graph`, `ApiEndpoint::Graph`, `GraphController`, `web/graph.php`, `src/templates/graph.html`, OpenAPI v2 spec (`apidoc/v2/paths/graph.yaml`, `components/schemas/graph.yaml`), and sidebar link (`Relation graph`); restarted `elabftw` container for nginx allowlist.
+- [x] Install `cytoscape` + `@types/cytoscape` via `docker exec elabftw yarn add -D cytoscape @types/cytoscape`.
+- [x] Build `RelationGraph.svelte` + `GraphInspector.svelte` + `src/ts/graph.ts` (lazy-loaded webpack chunk) + `src/scss/_graph.scss` with force/hierarchical/concentric/circle/grid layouts, search-and-focus, zoom/fit, PNG export, provenance edges toggle, and compound **Group by folder** mode.
+- [x] Add lazy collapsible **View relation graph** 1–3 hop local panel on entity `view.html` pages (`experiments.php?mode=view`, `database.php?mode=view`) and **View in graph** shortcut in `FolderBar.svelte`.
+- [x] Add PHPUnit permission & traversal tests (`tests/unit/models/GraphTest.php`) and verify live in browser on `graph.php` and `experiments.php?mode=view`.
 
 ### Phase 4 — Cross-Feature Polish & Verification
-- [ ] Connect Folder Hierarchy + Graph View: "Group graph by folders" compound-node mode and "Open this folder in Graph View" shortcut.
-- [ ] Regenerate JS i18n strings (`docker exec elabftw bin/console dev:i18n4js`).
-- [ ] Run full validation suite inside container: `yarn pre-commit` (`phpcs`, `phpstan`, `psalm`, `jslint`, `csslint`, `twigcs`, `apidocv2:bundle`), `yarn buildall:dev`, and PHPUnit tests.
+- [x] Connect Folder Hierarchy + Graph View: "Group by folder" compound-node mode and "View in graph" folder shortcut.
+- [x] Regenerate JS i18n strings (`docker exec elabftw bin/console dev:i18n4js`).
+- [x] Run validation suite inside container (`psalm`, `phpstan`, `php-cs-fixer` on changed files, `jslint`, `csslint`, `twigcs`, `apidocv2:bundle`, `yarn build:dev`, and PHPUnit suites: `SwitchTeamControllerTest`, `FoldersTest`, `GraphTest` — 27/27 tests passing).
 
 ---
 

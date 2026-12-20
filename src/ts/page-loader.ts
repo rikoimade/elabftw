@@ -157,6 +157,13 @@ if (window.location.pathname === '/dashboard.php') {
   );
 }
 
+if (document.getElementById('relation-graph-root') || document.getElementById('entity-local-graph')) {
+  void import(
+    /* webpackChunkName: 'graph' */
+    './graph'
+  );
+}
+
 if (document.querySelector('[data-sidebar-folders]')) {
   void import(
     /* webpackChunkName: 'sidebar-folders' */
