@@ -500,3 +500,300 @@
     width: 100%;
   }
 }
+
+// Sidebar-integrated hierarchical folder tree (keeps main area clear)
+.sidebar-folders-section {
+  margin: 2px 0;
+}
+
+.sidebar-folder-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sft-header-row {
+  align-items: center;
+  display: flex;
+
+  > .sft-header-toggle {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.sft-add-btn {
+  flex: 0 0 28px;
+  min-height: 32px;
+}
+
+.sft-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 4px 6px;
+}
+
+.sft-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sft-branch {
+  display: flex;
+  flex-direction: column;
+}
+
+.sft-children {
+  border-left: 1px solid var(--sidebar-border);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 9px;
+  padding-left: 5px;
+}
+
+.sft-row {
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  padding: 1px 2px;
+
+  &:hover {
+    background: var(--sidebar-hover-bg);
+  }
+
+  &.is-selected {
+    background: var(--sidebar-active-bg);
+    border-color: var(--primary);
+  }
+
+  &.is-drop-target {
+    background: var(--sidebar-active-bg);
+    border-color: var(--primary);
+    border-style: dashed;
+  }
+}
+
+.sft-caret-btn {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: var(--sidebar-icon);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 18px;
+  height: 24px;
+  justify-content: center;
+  padding: 0;
+
+  > i {
+    font-size: 0.66rem;
+    transition: transform 0.14s ease;
+
+    &.is-open {
+      transform: rotate(90deg);
+    }
+  }
+}
+
+.sft-caret-spacer {
+  flex: 0 0 18px;
+}
+
+.sft-label-btn {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--sidebar-fg);
+  cursor: pointer;
+  display: flex;
+  flex: 1;
+  font-size: 0.84rem;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 3px;
+  text-align: left;
+}
+
+.sft-folder-icon {
+  color: var(--sidebar-icon);
+  flex: 0 0 auto;
+  font-size: 0.85rem;
+}
+
+.sft-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sft-count {
+  background: var(--sidebar-panel-bg);
+  border-radius: 10px;
+  color: var(--sidebar-icon);
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0 5px;
+}
+
+.sft-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 1px;
+  opacity: 0;
+}
+
+.sft-row:is(:hover, :focus-within) .sft-actions {
+  opacity: 1;
+}
+
+.sft-action-btn {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: var(--sidebar-icon);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 0.72rem;
+  height: 20px;
+  justify-content: center;
+  padding: 0;
+  width: 20px;
+
+  &:hover {
+    background: var(--sidebar-hover-bg);
+    color: var(--sidebar-fg);
+  }
+}
+
+.sft-action-danger:hover {
+  color: var(--dangerred);
+}
+
+.sft-inline-form {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sft-create-form {
+  background: var(--sidebar-panel-bg);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+}
+
+.sft-create-nested {
+  margin: 3px 0 3px 16px;
+}
+
+.sft-create-footer {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: space-between;
+}
+
+.sft-swatches {
+  display: flex;
+  gap: 3px;
+}
+
+.sft-swatch {
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  height: 14px;
+  padding: 0;
+  width: 14px;
+
+  &.is-selected {
+    border-color: var(--sidebar-fg);
+    transform: scale(1.1);
+  }
+}
+
+.sft-create-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.sft-hint {
+  color: var(--sidebar-icon);
+  font-size: 0.78rem;
+  padding: 4px 6px;
+}
+
+// Slim contextual folder bar at top of main content area
+.folder-context-bar {
+  background: var(--white);
+  border: 1px solid var(--firstlevel);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+.folder-context-top {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.folder-context-subfolders {
+  border-top: 1px solid var(--firstlevel);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.folder-context-chip {
+  align-items: center;
+  background: var(--superlight);
+  border: 1px solid var(--firstlevel);
+  border-radius: 6px;
+  color: var(--mediumstrong);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 0.84rem;
+  font-weight: 600;
+  gap: 6px;
+  padding: 4px 10px;
+
+  &:hover {
+    background: var(--highlighted);
+    border-color: var(--primary);
+  }
+}
+
+.folder-context-chip-count {
+  background: var(--white);
+  border-radius: 10px;
+  color: var(--medium);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0 5px;
+}

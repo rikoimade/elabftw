@@ -3,148 +3,240 @@
 {% block body %}
 
 {% include 'show-view-edit.html' %}
-<h2>{{ 'Welcome %s'|trans|format(App.Users.userData.firstname) }}</h2>
-
 {% include 'request-actions-show.html' %}
-<hr>
+
+{# TEAM HUB HERO #}
+<section class='team-hub-hero' aria-label='{{ App.Teams.teamArr.name }}'>
+  <div class='team-hub-hero-top'>
+    <div class='team-hub-title-wrap'>
+      <div class='team-hub-eyebrow'>
+        <span>{{ 'Welcome %s'|trans|format(App.Users.userData.firstname) }}</span>
+        {% if App.Teams.teamArr.orgid %}
+          <span class='team-hub-org-pill'><i class='fas fa-building fa-fw' aria-hidden='true'></i>{{ App.Teams.teamArr.orgid }}</span>
+        {% endif %}
+      </div>
+      <h2 class='team-hub-title'>{{ App.Teams.teamArr.name }}</h2>
+    </div>
+
+    <div class='team-hub-actions'>
+      {% include 'create-new.html' with {'entityType': 'experiments'} %}
+      {% include 'create-new.html' with {'entityType': 'items'} %}
+      {% if App.Users.isAdmin %}
+        <a href='admin.php' class='btn btn-secondary'>
+          <i class='fas fa-tools fa-fw mr-1' aria-hidden='true'></i>{{ 'Admin panel'|trans }}
+        </a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if App.Teams.teamArr.description %}
+    <div class='team-hub-description'>
+      {{ App.Teams.teamArr.description|raw }}
+    </div>
+  {% elseif App.Users.isAdmin %}
+    <p class='team-hub-description-empty mb-0'>
+      {{ 'No team description yet. Add a short overview of your lab goals, guidelines, or contacts below.'|trans }}
+    </p>
+  {% endif %}
+
+  {% if App.Users.isAdmin %}
+    <details class='team-hub-edit-details'>
+      <summary><i class='fas fa-pen-to-square fa-fw mr-1' aria-hidden='true'></i>{{ 'Edit team overview & announcement'|trans }}</summary>
+      <form id='teamHubEditForm' class='mt-3'>
+        <div class='form-group'>
+          <label for='dashboardTeamDescription' class='font-weight-bold'>{{ 'Team description'|trans }}</label>
+          <textarea id='dashboardTeamDescription' name='description' rows='3' class='form-control' placeholder='{{ 'Describe your team, lab focus, or helpful links...'|trans }}'>{{ App.Teams.teamArr.description }}</textarea>
+        </div>
+        <div class='form-group'>
+          <label for='dashboardTeamAnnouncement' class='font-weight-bold'>{{ 'Announcement'|trans }}</label>
+          <input id='dashboardTeamAnnouncement' name='announcement' type='text' maxlength='255' class='form-control' value='{{ App.Teams.teamArr.announcement }}' placeholder='{{ 'Optional notice displayed to all team members'|trans }}' />
+        </div>
+        <button type='submit' class='btn btn-sm btn-primary'>
+          <i class='fas fa-save fa-fw mr-1' aria-hidden='true'></i>{{ 'Save'|trans }}
+        </button>
+      </form>
+    </details>
+  {% endif %}
+</section>
+
+{# TEAM ANNOUNCEMENT CARD #}
+{% if App.Teams.teamArr.announcement %}
+  <div class='team-hub-announcement' role='status'>
+    <i class='fas fa-bullhorn fa-fw team-hub-announcement-icon' aria-hidden='true'></i>
+    <div>
+      <div class='team-hub-announcement-label'>{{ 'Team announcement'|trans }}</div>
+      <div class='team-hub-announcement-text'>{{ App.Teams.teamArr.announcement|raw }}</div>
+    </div>
+  </div>
+{% endif %}
+
+{# TEAM STATISTICS CARDS #}
+<section class='team-hub-stats-grid' aria-label='{{ 'Team statistics'|trans }}'>
+  <a class='team-stat-card' href='team.php'>
+    <div class='team-stat-header'>
+      <span>{{ 'Members'|trans }}</span>
+      <i class='fas fa-users fa-fw team-stat-icon' aria-hidden='true'></i>
+    </div>
+    <div class='team-stat-value'>{{ teamStats.active_users_count|default(0) }}</div>
+    <div class='team-stat-meta'>{{ '%d admins'|trans|format(teamStats.active_admins_count|default(0)) }}</div>
+  </a>
+
+  <a class='team-stat-card' href='experiments.php?scope=2'>
+    <div class='team-stat-header'>
+      <span>{% trans %}Experiment{% plural 2 %}Experiments{% endtrans %}</span>
+      <i class='fas fa-flask fa-fw team-stat-icon' aria-hidden='true'></i>
+    </div>
+    <div class='team-stat-value'>{{ teamStats.totxp|default(0) }}</div>
+    <div class='team-stat-meta'>{{ '%d updated in 30d'|trans|format(teamStats.recent_experiments_30d|default(0)) }} &middot; {{ '%d timestamped'|trans|format(teamStats.totxpts|default(0)) }}</div>
+  </a>
+
+  <a class='team-stat-card' href='database.php?scope=2'>
+    <div class='team-stat-header'>
+      <span>{% trans %}Resource{% plural 2 %}Resources{% endtrans %}</span>
+      <i class='fas fa-cubes-stacked fa-fw team-stat-icon' aria-hidden='true'></i>
+    </div>
+    <div class='team-stat-value'>{{ teamStats.totdb|default(0) }}</div>
+    <div class='team-stat-meta'>{{ '%d updated in 30d'|trans|format(teamStats.recent_items_30d|default(0)) }}</div>
+  </a>
+
+  <a class='team-stat-card' href='experiments.php'>
+    <div class='team-stat-header'>
+      <span>{{ 'Folders'|trans }}</span>
+      <i class='fas fa-folder-tree fa-fw team-stat-icon' aria-hidden='true'></i>
+    </div>
+    <div class='team-stat-value'>{{ teamStats.folders_count|default(0) }}</div>
+    <div class='team-stat-meta'>{{ 'Organized directories'|trans }}</div>
+  </a>
+</section>
+
+{# STATUS BREAKDOWN STRIP #}
+{% if expStatusBreakdown|length > 0 or itemStatusBreakdown|length > 0 %}
+  <section class='team-hub-breakdown-grid' aria-label='{{ 'Status'|trans }}'>
+    {% if expStatusBreakdown|length > 0 %}
+      {% set expTotal = teamStats.totxp|default(1) %}
+      <div class='team-breakdown-card'>
+        <h3><i class='fas fa-flask fa-fw mr-1' aria-hidden='true'></i>{{ 'Experiments by status'|trans }}</h3>
+        <div class='team-breakdown-bar' aria-hidden='true'>
+          {% for row in expStatusBreakdown %}
+            {% set pct = expTotal > 0 ? ((row.entry_count / expTotal) * 100)|round(1) : 0 %}
+            <div class='team-breakdown-segment' style='width: {{ pct }}%; background-color: #{{ row.color|default('bdbdbd') }}' title='{{ row.title|default('No status set'|trans) }}: {{ row.entry_count }}'></div>
+          {% endfor %}
+        </div>
+        <div class='team-breakdown-legend'>
+          {% for row in expStatusBreakdown %}
+            <a class='team-breakdown-pill' href='experiments.php?scope=2&amp;status={{ row.id ?? 'null' }}'>
+              <span class='team-breakdown-dot' style='background-color: #{{ row.color|default('bdbdbd') }}'></span>
+              <span>{{ row.title|default('No status set'|trans) }}</span>
+              <strong>{{ row.entry_count }}</strong>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+
+    {% if itemStatusBreakdown|length > 0 %}
+      {% set itemTotal = teamStats.totdb|default(1) %}
+      <div class='team-breakdown-card'>
+        <h3><i class='fas fa-cubes-stacked fa-fw mr-1' aria-hidden='true'></i>{{ 'Resources by status'|trans }}</h3>
+        <div class='team-breakdown-bar' aria-hidden='true'>
+          {% for row in itemStatusBreakdown %}
+            {% set pct = itemTotal > 0 ? ((row.entry_count / itemTotal) * 100)|round(1) : 0 %}
+            <div class='team-breakdown-segment' style='width: {{ pct }}%; background-color: #{{ row.color|default('bdbdbd') }}' title='{{ row.title|default('No status set'|trans) }}: {{ row.entry_count }}'></div>
+          {% endfor %}
+        </div>
+        <div class='team-breakdown-legend'>
+          {% for row in itemStatusBreakdown %}
+            <a class='team-breakdown-pill' href='database.php?scope=2&amp;status={{ row.id ?? 'null' }}'>
+              <span class='team-breakdown-dot' style='background-color: #{{ row.color|default('bdbdbd') }}'></span>
+              <span>{{ row.title|default('No status set'|trans) }}</span>
+              <strong>{{ row.entry_count }}</strong>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+  </section>
+{% endif %}
+
+{# COMPACT RECENT ACTIVITY & BOOKINGS #}
 <div class='row'>
-  <div class='col-md-4'>
-    <div class='d-flex justify-content-between'>
-      <h3><a href='experiments.php'><i class='fas fa-flask mr-2'></i>{% trans %}Experiment{% plural 2 %}Experiments{% endtrans %}</a></h3>
-      <div>
-        {% include 'create-new.html' with {'entityType': 'experiments'} %}
+  <div class='col-md-4 mb-3'>
+    <div class='team-hub-activity-card'>
+      <div class='d-flex justify-content-between align-items-center mb-2'>
+        <h3 class='h5 mb-0'><a href='experiments.php'><i class='fas fa-flask mr-2' aria-hidden='true'></i>{{ 'Last modified experiments'|trans }}</a></h3>
+        {% include 'scope-button.html' with {'btnId': 'scopeExp', 'reload': 'lastModifiedExp,scopeExp', 'target': 'scope_experiments'} %}
       </div>
-    </div>
-    <form class='mt-2' action='experiments.php' aria-label='{{ 'Quick search experiments'|trans }}'>
-      <label for='dashboard-search-experiments' class='sr-only'>{{ 'Search experiments'|trans }}</label>
-      <div class='input-group'>
-        <input id='dashboard-search-experiments' class='form-control' type='search' name='q' placeholder='{{ 'Search'|trans }}' aria-label='{{ 'Search'|trans }}' />
-        <div class='input-group-append'>
-          <button type='submit' class='btn btn-sm btn-secondary' aria-label='{{ 'Search'|trans }}'><i class='fas fa-magnifying-glass' aria-hidden='true'></i></button>
-        </div>
-      </div>
-    </form>
-    <hr>
-    {% if App.experimentsCategoryArr|filter(c => c.is_current_team == 1) %}
-      <h4>{{ 'Browse by category'|trans }}</h4>
-      <div class='d-flex my-2 flex-wrap lh-150'>
-        {% for category in App.experimentsCategoryArr|filter(c => c.is_current_team == 1) -%}
-          <a href='experiments.php?mode=show&amp;category={{ category.id }}' class='btn mr-2 catstat-btn category-btn mb-1' style='--bg: #{{ category.color }}; --fg: #{{ category.color_fg }}'>{{ category.title }}</a>
-        {%- endfor %}
-      </div>
-      <hr>
-    {% endif %}
-    {% if experimentsStatusArr|filter(c => c.is_current_team == 1) %}
-      <h4>{{ 'Browse by status'|trans }}</h4>
-      <div class='d-flex my-2 flex-wrap lh-150'>
-        {% for status in experimentsStatusArr|filter(c => c.is_current_team == 1) -%}
-          <a href='experiments.php?mode=show&amp;status={{ status.id }}' class='btn mr-2 catstat-btn status-btn mb-1' style='--bg: #{{ status.color }}'><i class='fas fa-circle fa-fw' style='--bg:#{{ status.color }}'></i> {{ status.title }}</a>
-        {%- endfor %}
-      </div>
-      <hr>
-    {% endif %}
-    <div class='d-flex justify-content-between'>
-      <h4 class='mb-0 mt-1'>{{ 'Last modified experiments'|trans }}</h4>
-      {% include 'scope-button.html' with {'btnId': 'scopeExp', 'reload': 'lastModifiedExp,scopeExp', 'target': 'scope_experiments'} %}
-    </div>
-    <div class='list-group mt-1' id='lastModifiedExp'>
-      {% for experiment in experimentsArr %}
-        <a href='experiments.php?mode=view&amp;id={{ experiment.id }}' class='list-group-item breakable'>
-          {%- if experiment.category_title -%}
-            <span style='--bg: #{{ experiment.category_color }}; --fg: #{{ experiment.category_color_fg }}' class='d-inline-block catstat-btn category-btn mr-2'>{{ experiment.category_title }}</span>
-          {%- endif -%}
-          {{- experiment.title }} <span title='{{ experiment.modified_at }}' class='relative-moment text-nowrap smallgray'></span>
-        </a>
-      {% endfor %}
-    </div>
-  </div>
-  <div class='col-md-4 mt-2 mt-md-0'>
-    <div class='d-flex justify-content-between'>
-      <h3><a href='database.php'><i class='fas fa-cubes-stacked mr-2'></i>{% trans %}Resource{% plural 2 %}Resources{% endtrans %}</a></h3>
-      <div>
-        {% include 'create-new.html' with {'entityType': 'items'} %}
-      </div>
-    </div>
-    <form class='mt-2' action='database.php' aria-label='{{ 'Quick search resources'|trans }}'>
-      <label for='dashboard-search-resources' class='sr-only'>{{ 'Search resources'|trans }}</label>
-      <div class='input-group'>
-        <input id='dashboard-search-resources' class='form-control' type='search' name='q' placeholder='{{ 'Search'|trans }}' />
-        <div class='input-group-append'>
-          <button type='submit' class='btn btn-sm btn-secondary' aria-label='{{ 'Search'|trans }}'><i class='fas fa-magnifying-glass' aria-hidden='true'></i></button>
-        </div>
-      </div>
-    </form>
-    <hr>
-    <h4>{{ 'Browse by category'|trans }}</h4>
-    <div class='d-flex my-2 flex-wrap lh-150'>
-      {% for category in App.itemsCategoryArr|filter(c => c.is_current_team == 1) -%}
-        <a href='database.php?mode=show&amp;category={{ category.id }}' class='btn mr-2 catstat-btn category-btn lh-normal mb-1' style='--bg: #{{ category.color }}; --fg: #{{ category.color_fg }}'>{{ category.title }}</a>
-      {%- endfor %}
-    </div>
-    <hr>
-    {% if itemsStatusArr|filter(c => c.is_current_team == 1) %}
-      <h4>{{ 'Browse by status'|trans }}</h4>
-      <div class='d-flex my-2 flex-wrap lh-150'>
-        {% for status in itemsStatusArr|filter(c => c.is_current_team == 1) -%}
-          <a href='database.php?mode=show&amp;status={{ status.id }}' class='btn mr-2 catstat-btn status-btn lh-normal border-0 mb-1' style='--bg: #{{ status.color }}'><i class='fas fa-circle fa-fw' style='--bg:#{{ status.color }}'></i> {{ status.title }}</a>
-        {%- endfor %}
-      </div>
-      <hr>
-    {% endif %}
-    <div class='d-flex justify-content-between'>
-      <h4 class='mb-0 mt-1'>{{ 'Last modified resources'|trans }}</h4>
-      {% include 'scope-button.html' with {'btnId': 'scopeItems', 'reload': 'lastModifiedResources,scopeItems', 'target': 'scope_items'} %}
-    </div>
-    <div class='list-group mt-1' id='lastModifiedResources'>
-      {% for item in itemsArr %}
-        <a href='database.php?mode=view&amp;id={{ item.id }}' class='list-group-item breakable'>
-          {% if item.category_title %}
-            <span style='--bg: #{{ item.category_color }}; --fg: #{{ item.category_color_fg }}' class='d-inline-block catstat-btn category-btn mr-2'>{{ item.category_title }}</span>
-          {% endif %}
-          {{ item.title }} <span title='{{ item.modified_at }}' class='relative-moment text-nowrap smallgray'></span>
-        </a>
-      {% endfor %}
-    </div>
-  </div>
-  <div class='col-md-4 mt-2 mt-md-0'>
-    <div class='d-flex justify-content-between'>
-      <h3><a href='scheduler.php'><i class='far fa-calendar-alt mr-2'></i>{{ 'Scheduled bookings'|trans }}</a></h3>
-      <div>
-        {% include 'scope-button.html' with {'btnId': 'scopeEvent', 'reload': 'scheduledBookings,scopeEvent', 'target': 'scope_events'} %}
-        <a href='scheduler.php' class='btn btn-secondary'>{{ 'Scheduler'|trans }}</a>
-      </div>
-    </div>
-    <hr>
-    {% set sortedBookings = bookingsArr|sort((a, b) => (a.start|date('U')) - (b.start|date('U'))) %}
-    {% set bookingLimit = 10 %}
-    <div id='scheduledBookings'>
-      <div class='list-group mt-1'>
-        {% for booking in sortedBookings %}
-          {# get the category background/foreground #}
-          {% set category = App.itemsCategoryArr|filter(c => c.id == booking.items_category)|first %}
-          <a href='scheduler.php?items[]={{ booking.items_id }}&amp;start={{ booking.start|url_encode }}'
-            class='list-group-item breakable{% if loop.index > bookingLimit %} scheduled-booking-extra d-none{% elseif loop.index == bookingLimit and sortedBookings|length > bookingLimit %} scheduled-booking-limit rounded-bottom{% endif %}'
-          >
-            {% if booking.items_category_title and category %}
-              <span style='--bg: #{{ category.color }}; --fg: #{{ category.color_fg }}' class='d-inline-block catstat-btn category-btn mr-2'>{{ booking.items_category_title }}</span>
-            {% endif %}
-            {% if booking.approval_status == 1 %}
-              <span class='badge badge-warning mr-2'>{{ 'Pending'|trans }}</span>
-            {% endif %}
-            {{ booking.title }} <span title='{{ booking.start|date('Y-m-d H:i:s') }}' class='relative-moment text-nowrap smallgray'></span>
+      <div class='list-group mt-2' id='lastModifiedExp'>
+        {% for experiment in experimentsArr %}
+          <a href='experiments.php?mode=view&amp;id={{ experiment.id }}' class='list-group-item breakable'>
+            {%- if experiment.category_title -%}
+              <span style='--bg: #{{ experiment.category_color }}; --fg: #{{ experiment.category_color_fg }}' class='d-inline-block catstat-btn category-btn mr-2'>{{ experiment.category_title }}</span>
+            {%- endif -%}
+            {{- experiment.title }} <span title='{{ experiment.modified_at }}' class='relative-moment text-nowrap smallgray'></span>
           </a>
         {% endfor %}
       </div>
-      {% if sortedBookings|length > bookingLimit %}
-        <button type='button' class='btn btn-ghost btn-block mt-2' data-action='toggle-scheduled-bookings' data-expanded='false' aria-expanded='false'>
-          <span data-role='show-more'>
-            {{ 'Show more'|trans }} <i class='fas fa-chevron-down fa-fw ml-1'></i>
-          </span>
-          <span data-role='show-less' class='d-none'>
-            {{ 'Show less'|trans }} <i class='fas fa-chevron-up fa-fw ml-1'></i>
-          </span>
-        </button>
-      {% endif %}
+    </div>
+  </div>
+
+  <div class='col-md-4 mb-3'>
+    <div class='team-hub-activity-card'>
+      <div class='d-flex justify-content-between align-items-center mb-2'>
+        <h3 class='h5 mb-0'><a href='database.php'><i class='fas fa-cubes-stacked mr-2' aria-hidden='true'></i>{{ 'Last modified resources'|trans }}</a></h3>
+        {% include 'scope-button.html' with {'btnId': 'scopeItems', 'reload': 'lastModifiedResources,scopeItems', 'target': 'scope_items'} %}
+      </div>
+      <div class='list-group mt-2' id='lastModifiedResources'>
+        {% for item in itemsArr %}
+          <a href='database.php?mode=view&amp;id={{ item.id }}' class='list-group-item breakable'>
+            {% if item.category_title %}
+              <span style='--bg: #{{ item.category_color }}; --fg: #{{ item.category_color_fg }}' class='d-inline-block catstat-btn category-btn mr-2'>{{ item.category_title }}</span>
+            {% endif %}
+            {{ item.title }} <span title='{{ item.modified_at }}' class='relative-moment text-nowrap smallgray'></span>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class='col-md-4 mb-3'>
+    <div class='team-hub-activity-card'>
+      <div class='d-flex justify-content-between align-items-center mb-2'>
+        <h3 class='h5 mb-0'><a href='scheduler.php'><i class='far fa-calendar-alt mr-2' aria-hidden='true'></i>{{ 'Scheduled bookings'|trans }}</a></h3>
+        <div class='d-flex align-items-center'>
+          {% include 'scope-button.html' with {'btnId': 'scopeEvent', 'reload': 'scheduledBookings,scopeEvent', 'target': 'scope_events'} %}
+          <a href='scheduler.php' class='btn btn-sm btn-secondary ml-1'>{{ 'Scheduler'|trans }}</a>
+        </div>
+      </div>
+      {% set sortedBookings = bookingsArr|sort((a, b) => (a.start|date('U')) - (b.start|date('U'))) %}
+      {% set bookingLimit = 8 %}
+      <div id='scheduledBookings'>
+        <div class='list-group mt-2'>
+          {% for booking in sortedBookings %}
+            {% set category = App.itemsCategoryArr|filter(c => c.id == booking.items_category)|first %}
+            <a href='scheduler.php?items[]={{ booking.items_id }}&amp;start={{ booking.start|url_encode }}'
+              class='list-group-item breakable{% if loop.index > bookingLimit %} scheduled-booking-extra d-none{% elseif loop.index == bookingLimit and sortedBookings|length > bookingLimit %} scheduled-booking-limit rounded-bottom{% endif %}'
+            >
+              {% if booking.items_category_title and category %}
+                <span style='--bg: #{{ category.color }}; --fg: #{{ category.color_fg }}' class='d-inline-block catstat-btn category-btn mr-2'>{{ booking.items_category_title }}</span>
+              {% endif %}
+              {% if booking.approval_status == 1 %}
+                <span class='badge badge-warning mr-2'>{{ 'Pending'|trans }}</span>
+              {% endif %}
+              {{ booking.title }} <span title='{{ booking.start|date('Y-m-d H:i:s') }}' class='relative-moment text-nowrap smallgray'></span>
+            </a>
+          {% endfor %}
+        </div>
+        {% if sortedBookings|length > bookingLimit %}
+          <button type='button' class='btn btn-ghost btn-block mt-2' data-action='toggle-scheduled-bookings' data-expanded='false' aria-expanded='false'>
+            <span data-role='show-more'>
+              {{ 'Show more'|trans }} <i class='fas fa-chevron-down fa-fw ml-1'></i>
+            </span>
+            <span data-role='show-less' class='d-none'>
+              {{ 'Show less'|trans }} <i class='fas fa-chevron-up fa-fw ml-1'></i>
+            </span>
+          </button>
+        {% endif %}
+      </div>
     </div>
   </div>
 </div>

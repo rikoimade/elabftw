@@ -33,6 +33,8 @@
           {{ nav.link('database.php?bookable=1', 'Bookable resources'|trans, 'fa-calendar-check', onPage and query.get('bookable') == 1, false, pinnable) }}
         {% endif %}
         <div class='dropdown-divider'></div>
+        <div class='sidebar-folders-section' data-sidebar-folders='{{ group.type == 'resources' ? 'items' : 'experiments' }}' data-page='{{ group.page }}'></div>
+        <div class='dropdown-divider'></div>
         {% if pinnable %}
           {{ nav.link(group.templates, group.t.templates, 'fa-copy', scriptName == group.templates, false) }}
         {% endif %}

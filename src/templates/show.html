@@ -513,25 +513,15 @@
     <div class='vertical-separator'></div>
     <div class='d-flex'>
       {# SWITCH LAYOUT #}
-      {% set supportsFolders = Entity.entityType.value in ['experiments', 'items'] %}
-      {% if supportsFolders %}
-        <div class='layout-mode-switcher mr-1' role='group' aria-label='{{ 'Switch layout'|trans }}'>
-          <button type='button' class='layout-mode-btn {{ App.Users.userData.display_mode == 'it' ? 'active' }}' data-action='set-items-layout' data-mode='it' title='{{ 'List view'|trans }}' aria-label='{{ 'List view'|trans }}' aria-pressed='{{ App.Users.userData.display_mode == 'it' ? 'true' : 'false' }}'>
-            <i class='fas fa-fw fa-list' aria-hidden='true'></i>
-          </button>
-          <button type='button' class='layout-mode-btn {{ App.Users.userData.display_mode == 'tb' ? 'active' }}' data-action='set-items-layout' data-mode='tb' title='{{ 'Table view'|trans }}' aria-label='{{ 'Table view'|trans }}' aria-pressed='{{ App.Users.userData.display_mode == 'tb' ? 'true' : 'false' }}'>
-            <i class='fas fa-fw fa-table' aria-hidden='true'></i>
-          </button>
-          <button type='button' class='layout-mode-btn {{ App.Users.userData.display_mode == 'tr' ? 'active' }}' data-action='set-items-layout' data-mode='tr' title='{{ 'Folders view'|trans }}' aria-label='{{ 'Folders view'|trans }}' aria-pressed='{{ App.Users.userData.display_mode == 'tr' ? 'true' : 'false' }}'>
-            <i class='fas fa-fw fa-folder-tree' aria-hidden='true'></i>
-          </button>
-        </div>
-      {% else %}
-        <button title='{{ 'Switch layout'|trans }}' aria-label='{{ 'Switch layout'|trans }}' type='button' class='btn btn-transparent mr-1' data-action='toggle-items-layout'>
-          <i class='fas fa-fw fa-list'></i>
-          <i class='fas fa-fw fa-table'></i>
+      {% set activeLayout = App.Users.userData.display_mode == 'tb' ? 'tb' : 'it' %}
+      <div class='layout-mode-switcher mr-1' role='group' aria-label='{{ 'Switch layout'|trans }}'>
+        <button type='button' class='layout-mode-btn {{ activeLayout == 'it' ? 'active' }}' data-action='set-items-layout' data-mode='it' title='{{ 'List view'|trans }}' aria-label='{{ 'List view'|trans }}' aria-pressed='{{ activeLayout == 'it' ? 'true' : 'false' }}'>
+          <i class='fas fa-fw fa-list' aria-hidden='true'></i>
         </button>
-      {% endif %}
+        <button type='button' class='layout-mode-btn {{ activeLayout == 'tb' ? 'active' }}' data-action='set-items-layout' data-mode='tb' title='{{ 'Table view'|trans }}' aria-label='{{ 'Table view'|trans }}' aria-pressed='{{ activeLayout == 'tb' ? 'true' : 'false' }}'>
+          <i class='fas fa-fw fa-table' aria-hidden='true'></i>
+        </button>
+      </div>
     <div class='vertical-separator'></div>
 
     <div class='d-flex'>
@@ -772,6 +762,11 @@
           </div>
         {% endif %}
       </div>
+      {# slim contextual folder bar, shown only when a folder is selected from the left sidebar #}
+      {% if Entity.entityType.value in ['experiments', 'items'] %}
+        <div id='folderBar'></div>
+      {% endif %}
+
       {# this is where components will be mounted #}
       <div id='entityList'></div>
 

@@ -25,7 +25,7 @@ import { mount, unmount } from 'svelte';
 import { writable } from 'svelte/store';
 import SearchBarSv from './components/SearchBar.svelte';
 import EntityListSv from './components/EntityList.svelte';
-import EntityExplorerSv from './components/EntityExplorer.svelte';
+import FolderBarSv from './components/FolderBar.svelte';
 import { core } from './core';
 import { clearEntitiesSelection, selectedEntities } from './common';
 import { on } from './handlers';
@@ -34,7 +34,6 @@ import { readStorage, writeStorage } from './localStorage';
 
 let debounceTimer: number | undefined;
 let entityListSvComponent: Record<string, unknown> | null = null;
-let entityExplorerSvComponent: Record<string, unknown> | null = null;
 let currentDisplayMode = 'it';
 const ANON_DISPLAY_MODE_KEY = 'anon_display_mode';
 const initialUrlParams = new URLSearchParams(window.location.search);
@@ -278,38 +277,6 @@ const unmountEntityListSv = async (): Promise<void> => {
   entityListSvComponent = null;
 };
 
-const mountEntityExplorerSv = (target: HTMLElement, order: string, sort: string): void => {
-  if (entityExplorerSvComponent) {
-    return;
-  }
-
-  entityExplorerSvComponent = mount(EntityExplorerSv, {
-    target,
-    props: {
-      entityType: entity.type === 'items' ? 'items' : 'experiments',
-      limit: 15,
-      order: order,
-      sort: sort,
-      searchQuery,
-      queryPending: isSearchPending,
-      selectedEntities,
-      currentUserId: core.currentUserid,
-      currentTeam: core.currentTeam,
-      isAnon: core.isAnon,
-      onInitialLoadDone: handleInitialLoadDone,
-    },
-  });
-};
-
-const unmountEntityExplorerSv = async (): Promise<void> => {
-  if (!entityExplorerSvComponent) {
-    return;
-  }
-
-  await unmount(entityExplorerSvComponent, { outro: true });
-  entityExplorerSvComponent = null;
-};
-
 function supportsFolderExplorer(): boolean {
   return entity.type === 'experiments' || entity.type === 'items';
 }
@@ -329,7 +296,7 @@ async function displayEntities(
   related: number | null = getCurrentUrlNumberParam('related'),
   relatedOrigin: string = getCurrentUrlParam('related_origin'),
 ) {
-  const effectiveMode = mode === 'tr' && !supportsFolderExplorer() ? 'it' : mode;
+  const effectiveMode = mode === 'tb' ? 'tb' : 'it';
   currentDisplayMode = effectiveMode;
   syncLayoutSwitcherButtons(effectiveMode);
   document.getElementById('realContainer')?.classList.toggle('max-width-70', effectiveMode === 'it');
@@ -337,19 +304,11 @@ async function displayEntities(
   const rootEl = document.getElementById('entityList');
   if (effectiveMode === 'tb') {
     await unmountEntityListSv();
-    await unmountEntityExplorerSv();
     mountEntitiesTable(rootEl, selectedEntities, order, sort, related, relatedOrigin);
     handleInitialLoadDone();
     return;
   }
-  if (effectiveMode === 'tr') {
-    unmountEntitiesTable();
-    await unmountEntityListSv();
-    mountEntityExplorerSv(rootEl, order, sort);
-    return;
-  }
   unmountEntitiesTable();
-  await unmountEntityExplorerSv();
   mountEntityListSv(rootEl, order, sort);
 }
 
@@ -418,11 +377,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const folderBarEl = document.getElementById('folderBar');
+  if (folderBarEl && supportsFolderExplorer()) {
+    mount(FolderBarSv, {
+      target: folderBarEl,
+      props: {
+        entityType: entity.type === 'items' ? 'items' : 'experiments',
+        isAnon: core.isAnon,
+      },
+    });
+  }
+
   // can't have await at top level, so wrap it
   void (async (): Promise<void> => {
     const me = await getMe();
     const savedAnonMode = core.isAnon ? readStorage(ANON_DISPLAY_MODE_KEY) : null;
-    currentDisplayMode = savedAnonMode === 'tb' || savedAnonMode === 'it' || savedAnonMode === 'tr'
+    currentDisplayMode = savedAnonMode === 'tb' || savedAnonMode === 'it'
       ? savedAnonMode
       : String(me['display_mode'] ?? 'it');
     await displayEntities(currentDisplayMode, getPreferredOrder(me), getPreferredSort(me));
@@ -855,10 +825,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // SET DISPLAY MODE (list / table / folders)
+  // SET DISPLAY MODE (list / table)
   on('set-items-layout', async (el: HTMLElement) => {
     const target = el.dataset.mode;
-    if (target !== 'it' && target !== 'tb' && target !== 'tr') {
+    if (target !== 'it' && target !== 'tb') {
       return;
     }
     const me = await getMe();

@@ -23,7 +23,7 @@ final class TeamParam extends ContentParams
     {
         return match ($this->target) {
             'name', 'orgid' => parent::getContent(),
-            'announcement', 'newcomer_banner',
+            'announcement', 'description', 'newcomer_banner',
             'onboarding_email_subject',
             'onboarding_email_body' => $this->getNullableContent(),
             'user_create_tag',

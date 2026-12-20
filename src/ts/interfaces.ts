@@ -21,6 +21,20 @@ interface Categories {
   color: string;
 }
 
+interface FolderItem {
+  id: number;
+  team: number;
+  entity_type: 'experiments' | 'items';
+  parent_id: number | null;
+  name: string;
+  color: string | null;
+  position: number;
+  userid: number;
+  full_path: string;
+  depth: number;
+  entry_count: number;
+}
+
 interface Upload {
   id?: number;
   real_name: string;
@@ -268,6 +282,7 @@ export type {
   Categories,
   CheckableItem,
   Entity,
+  FolderItem,
   ResponseMsg,
   Selected,
   Todoitem,

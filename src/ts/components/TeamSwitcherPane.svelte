@@ -37,7 +37,6 @@
   const modeStorageKey = () => `team_switcher_mode_${userId}`;
   const pinsStorageKey = () => `team_switcher_pins_${userId}`;
   const expandedGroupsKey = () => `team_switcher_groups_${userId}`;
-  const expandedTeamsKey = () => `team_switcher_expanded_${userId}`;
 
   function readJsonArray<T>(key: string, guard: (item: unknown) => item is T): T[] {
     try {
@@ -57,15 +56,6 @@
   let switchingTeamId = $state<number | null>(null);
   let pinnedIds = $state<number[]>(readJsonArray(pinsStorageKey(), isNumber));
   let collapsedGroups = $state<string[]>(readJsonArray(expandedGroupsKey(), isString));
-  let expandedTeamIds = $state<number[]>(readJsonArray(expandedTeamsKey(), isNumber));
-
-  const QUICK_DESTINATIONS = [
-    { path: '/dashboard.php', key: 'team-switcher-dashboard', fallback: 'Dashboard', icon: 'fa-gauge-high' },
-    { path: '/experiments.php?scope=1', key: 'team-switcher-my-experiments', fallback: 'My experiments', icon: 'fa-user' },
-    { path: '/experiments.php', key: 'team-switcher-experiments', fallback: 'Experiments', icon: 'fa-flask' },
-    { path: '/database.php?scope=1', key: 'team-switcher-my-resources', fallback: 'My resources', icon: 'fa-user' },
-    { path: '/database.php', key: 'team-switcher-resources', fallback: 'Resources', icon: 'fa-cubes-stacked' },
-  ] as const;
 
   const filteredTeams = $derived.by(() => {
     const query = filterText.trim().toLocaleLowerCase();
@@ -165,14 +155,6 @@
       ? collapsedGroups.filter(key => key !== groupKey)
       : [...collapsedGroups, groupKey];
     writeStorage(expandedGroupsKey(), JSON.stringify(collapsedGroups));
-  }
-
-  function toggleTeamBranch(teamId: number, event: MouseEvent): void {
-    event.stopPropagation();
-    expandedTeamIds = expandedTeamIds.includes(teamId)
-      ? expandedTeamIds.filter(id => id !== teamId)
-      : [...expandedTeamIds, teamId];
-    writeStorage(expandedTeamsKey(), JSON.stringify(expandedTeamIds));
   }
 
   function getTeamInitials(name: string): string {
@@ -365,19 +347,9 @@
               {#each group.teams as team (team.id)}
                 {@const isActive = team.id === currentTeamId}
                 {@const isPinned = pinnedIds.includes(team.id)}
-                {@const isExpanded = expandedTeamIds.includes(team.id)}
                 {@const isSwitching = switchingTeamId === team.id}
-                <div class='team-tree-node' role='treeitem' aria-expanded={isExpanded} aria-selected={isActive}>
+                <div class='team-tree-node' role='treeitem' aria-selected={isActive}>
                   <div class='team-tree-row' class:is-active={isActive}>
-                    <button
-                      type='button'
-                      class='team-tree-expand'
-                      aria-expanded={isExpanded}
-                      aria-label={team.name}
-                      onclick={(event) => toggleTeamBranch(team.id, event)}
-                    >
-                      <i class='fas fa-chevron-right fa-fw team-tree-caret' class:is-open={isExpanded} aria-hidden='true'></i>
-                    </button>
                     <button
                       type='button'
                       class='team-tree-select'
@@ -410,22 +382,6 @@
                       <i class='fas fa-thumbtack fa-fw' aria-hidden='true'></i>
                     </button>
                   </div>
-
-                  {#if isExpanded}
-                    <div class='team-tree-leaves' role='group'>
-                      {#each QUICK_DESTINATIONS as dest (dest.path)}
-                        <button
-                          type='button'
-                          class='team-tree-leaf'
-                          disabled={!canSwitch || switchingTeamId !== null}
-                          onclick={() => switchTeam(team.id, dest.path)}
-                        >
-                          <i class={`fas ${dest.icon} fa-fw`} aria-hidden='true'></i>
-                          <span>{t(dest.key, dest.fallback)}</span>
-                        </button>
-                      {/each}
-                    </div>
-                  {/if}
                 </div>
               {/each}
             </div>

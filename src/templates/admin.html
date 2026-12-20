@@ -90,6 +90,13 @@
     <p class='smallgray'>{{ "The following text will be displayed to all users on all pages while it's active."|trans }}</p>
     <hr>
 
+    <div class='d-flex justify-content-between align-items-start'>
+      <label for='teamDescription' class='col-form-label'>{{ 'Team description'|trans }}</label>
+      <textarea class='form-control col-md-6' rows='3' data-trigger='blur' data-model='{{ model }}' data-target='description' id='teamDescription' name='description'>{{ App.Teams.teamArr.description }}</textarea>
+    </div>
+    <p class='smallgray'>{{ 'Displayed on the team dashboard to describe goals, lab protocols, or key contacts.'|trans }}</p>
+    <hr>
+
     {% include 'binary-setting.html' with {'model': model, 'src': src,
       'slug': 'force_exp_tpl',
       'label': 'Force experiment template use'|trans,

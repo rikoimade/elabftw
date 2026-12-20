@@ -292,13 +292,15 @@ ELABIMG_BASE=elabftw/elabimg:edge ./containers/elabdev/init.sh
 - [x] Add PHPUnit tests (`tests/unit/controllers/SwitchTeamControllerTest.php` — 18 tests passing) and verify linters/static analysis.
 - [x] Live end-to-end verification (HTTPS login, `sidebar-teams-mount` payload with `orgid`, instant team switch `1 → 2`, unauthorized team 403 rejection, missing-CSRF `X-Elab-Need-Auth` handling, compiled webpack chunk).
 
-### Phase 2 — Hierarchical Folder & Directory View
+### Phase 2 — Hierarchical Folder & Directory View & Team Hub Dashboard
 - [x] Generate UUIDv7 DB migration (`migration-01a292a5-dee6-794f-b8a9-6e71448e7470_add-folders.sql` / `.down.sql`), update `src/sql/structure.sql`, run `composer dump-autoload`, and verify `db:update` → `db:revert` → `db:update`.
 - [x] Implement `Elabftw\Models\Folders`, `ApiEndpoint::Folders`, `Apiv2Controller` wiring, and OpenAPI v2 spec (`yarn apidocv2:bundle` passing).
 - [x] Integrate `folder_id` into `AbstractEntity`, `EntitySqlBuilder`, `DisplayParams`, `EntityParams`, `AbstractEntityController`, and `DisplayMode::Tree`.
-- [x] Build `EntityExplorer.svelte` (nested folder tree, virtual Categories/Status grouping tabs, drag-and-drop move & folder reparenting, breadcrumbs, include-subfolders toggle, inline create/rename/delete, subfolder cards) and 3-way layout switcher (`List | Table | Folders`) in `show.html` / `show.ts` + bulk "Move to folder".
+- [x] Integrate folder hierarchy directly into `#workspace-sidebar` (`SidebarFolderTree.svelte` under Experiments & Resources) with drag-and-drop move/reparenting, inline create/rename/delete, and a slim contextual `FolderBar.svelte` above the clean List | Table main area + bulk "Move to folder" + Table `Folders` column.
+- [x] Streamline `TeamSwitcherPane.svelte` tree view to pure Organization → Team switching (removing redundant Dashboard/Experiments/Resources quick leaves).
+- [x] Upgrade `dashboard.php` into a **Team Hub** with `teams.description` (`migration-01a292f6-59d2-7d9b-ab88-f7ecba2c9347_add-team-description.sql`), Team Announcement card, inline admin overview editor (`dashboard.ts` + `admin.html`), Team Statistics cards (`Teams::getStats()`), and Status Breakdown bars (`Teams::getStatusBreakdown()`).
 - [x] Add folder breadcrumb on entity `view.html` and auto-saving folder selector on `edit.html`.
-- [x] Add PHPUnit tests (`tests/unit/models/FoldersTest.php` — 6 tests / 31 assertions passing), verify `psalm`, `phpstan`, `php-cs-fixer`, `csslint`, `jslint`, `twigcs`, and live browser flows on `experiments.php` and `database.php`.
+- [x] Add PHPUnit tests (`tests/unit/models/FoldersTest.php` — 6 tests / 31 assertions passing), verify `psalm`, `phpstan`, `php-cs-fixer`, `csslint`, `jslint`, `twigcs`, and live browser flows on `dashboard.php`, `experiments.php`, and `database.php`.
 
 ### Phase 3 — Interactive Relation Graph View
 - [ ] Implement `Elabftw\Models\Graph`, `ApiEndpoint::Graph`, `GraphController`, `web/graph.php`, `src/templates/graph.html`, OpenAPI v2 spec, and sidebar link (restart container for nginx allowlist).

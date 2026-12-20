@@ -149,3 +149,17 @@ if (document.getElementById('sidebar-teams-mount') && !core.isAnon) {
     './team-switcher'
   );
 }
+
+if (window.location.pathname === '/dashboard.php') {
+  void import(
+    /* webpackChunkName: 'dashboard' */
+    './dashboard'
+  );
+}
+
+if (document.querySelector('[data-sidebar-folders]')) {
+  void import(
+    /* webpackChunkName: 'sidebar-folders' */
+    './sidebar-folders'
+  );
+}

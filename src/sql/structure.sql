@@ -1200,6 +1200,7 @@ CREATE TABLE `teams` (
   `orgid` varchar(255) NULL DEFAULT NULL,
   `visible` tinyint UNSIGNED NOT NULL DEFAULT 1,
   `announcement` varchar(255) NULL DEFAULT NULL,
+  `description` TEXT NULL DEFAULT NULL,
   `onboarding_email_active` TINYINT UNSIGNED NOT NULL DEFAULT 0,
   `onboarding_email_subject` VARCHAR(255) NULL,
   `onboarding_email_body` TEXT NULL,

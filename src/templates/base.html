@@ -22,8 +22,8 @@
   {{ App.Config.configArr.announcement|msg('warning') }}
 {%- endif -%}
 
-{# team level announcement #}
-{%- if App.Teams.teamArr.announcement -%}
+{# team level announcement (dashboard renders it in a dedicated Team Hub card) #}
+{%- if App.Teams.teamArr.announcement and scriptName != 'dashboard.php' -%}
   {{ App.Teams.teamArr.announcement|msg('warning') }}
 {%- endif -%}
 <div id='output'></div>

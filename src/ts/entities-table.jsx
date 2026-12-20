@@ -275,6 +275,9 @@ const EntitiesTable = ({
   const [baseColumnDefs] = useState([
     { field: 'title', headerName: i18next.t('title') },
     { field: 'team_name', headerName: i18next.t('team') },
+    ...(ENTITY_TYPE === EntityType.Experiment || ENTITY_TYPE === EntityType.Item
+      ? [{ field: 'folder_name', headerName: i18next.t('folders') }]
+      : []),
     { field: 'date', headerName: i18next.t('started-on'), valueGetter: p => lastLoginText(p.data.date), filterValueGetter: p => lastLoginText(p.data.date), cellRenderer: PastDateRenderer},
     { field: 'category', headerName: i18next.t('category'), valueGetter: p => p.data.category_title, cellRenderer: ColorDotRenderer },
     { field: 'status', headerName: i18next.t('status'), valueGetter: p => p.data.status_title, cellRenderer: ColorDotRenderer },
