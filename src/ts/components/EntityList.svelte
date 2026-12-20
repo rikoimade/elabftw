@@ -34,6 +34,9 @@
     category_title?: string | null;
     category_color?: string | null;
     category_color_fg?: string | null;
+    folder_id?: number | null;
+    folder_name?: string | null;
+    folder_color?: string | null;
     status?: string | null;
     status_title?: string | null;
     status_color?: string | null;
@@ -122,6 +125,8 @@
     currentLimit: number;
     currentQ: string;
     currentCategory: string;
+    currentFolder: string;
+    currentIncludeSubfolders: string;
     currentStatus: string;
     currentOwner: string;
     currentTags: string[];
@@ -300,6 +305,8 @@
       currentLimit: limit,
       currentQ: debouncedSearchQuery,
       currentCategory: getCurrentUrlParam('category'),
+      currentFolder: getCurrentUrlParam('folder'),
+      currentIncludeSubfolders: getCurrentUrlParam('include_subfolders'),
       currentStatus: getCurrentUrlParam('status'),
       currentOwner: getCurrentUrlParam('owner'),
       currentTags: getCurrentUrlTags(),
@@ -325,6 +332,8 @@
       context.currentQ,
       context.currentStatus,
       context.currentCategory,
+      context.currentFolder,
+      context.currentIncludeSubfolders,
       context.currentOwner,
       context.currentTags,
       context.currentState,
@@ -407,6 +416,8 @@
       currentLimit,
       currentQ,
       currentCategory,
+      currentFolder,
+      currentIncludeSubfolders,
       currentStatus,
       currentOwner,
       currentTags,
@@ -445,6 +456,12 @@
 
       if (currentCategory.length > 0) {
         params['category'] = currentCategory;
+      }
+      if (currentFolder.length > 0) {
+        params['folder'] = currentFolder;
+      }
+      if (currentIncludeSubfolders.length > 0) {
+        params['include_subfolders'] = currentIncludeSubfolders;
       }
       if (currentStatus.length > 0) {
         params['status'] = currentStatus;
@@ -588,6 +605,30 @@
     return Boolean(entity.has_write_access);
   }
 
+  function handleFolderBadgeClick(event: MouseEvent, folderId: number): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const url = new URL(window.location.href);
+    url.searchParams.delete('offset');
+    url.searchParams.set('folder', String(folderId));
+    window.history.replaceState({}, '', url.toString());
+    bumpUrlVersion();
+    window.dispatchEvent(new CustomEvent('entity-filters-changed', {
+      detail: new URLSearchParams(url.search),
+    }));
+  }
+
+  function handleEntityDragStart(event: DragEvent, item: EntityListItem): void {
+    if (!event.dataTransfer || isTemplateType(entityType) || isAnon || !canEditEntity(item)) {
+      return;
+    }
+    event.dataTransfer.setData('application/x-elab-entity', JSON.stringify({
+      id: item.id,
+      type: entityType,
+    }));
+    event.dataTransfer.effectAllowed = 'move';
+  }
+
   onMount(() => {
     nonSearchFilterSignature = getCurrentNonSearchFilterSignature();
 
@@ -617,6 +658,8 @@
         class={`entity ${template ? 'entity-template' : ''} pl-3 py-3 d-flex`}
         id={`parent_${bodyId}`}
         data-entity-id={entity.id}
+        draggable={!template && !isAnon && canEditEntity(entity)}
+        ondragstart={event => handleEntityDragStart(event, entity)}
         style={`--left-color: #${getLeftColor(entity)};`}
         aria-label={`${t('Entry')}_${bodyId}`}
       >
@@ -720,6 +763,22 @@
                   style={`--bg: #${entity.status_color || 'bdbdbd'}`}
                 ></i>
                 {entity.status_title}
+              </button>
+            {/if}
+
+            {#if entity.folder_id && entity.folder_name}
+              <button
+                class='btn entity-folder-badge mr-1'
+                type='button'
+                title={entity.folder_name}
+                onclick={event => handleFolderBadgeClick(event, entity.folder_id)}
+              >
+                <i
+                  class='fas fa-folder fa-fw'
+                  style={entity.folder_color ? `color: #${entity.folder_color}` : undefined}
+                  aria-hidden='true'
+                ></i>
+                <span>{entity.folder_name}</span>
               </button>
             {/if}
 

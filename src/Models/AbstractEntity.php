@@ -240,7 +240,9 @@ abstract class AbstractEntity extends AbstractRest
                                 $metadata,
                             );
                         }
-                        return $this->copyEntityFrom(sourceEntity: $template, title: $title, blankExtrafields: false, overrideCreateParams: $overrideCreateParams);
+                        $newId = $this->copyEntityFrom(sourceEntity: $template, title: $title, blankExtrafields: false, overrideCreateParams: $overrideCreateParams);
+                        $this->assignFolderOnCreate($newId, $reqBody);
+                        return $newId;
                     }
                     // create a template from current entity
                     if (isset($reqBody['entity']) && ((int) $reqBody['entity']) !== -1) {
@@ -280,7 +282,7 @@ abstract class AbstractEntity extends AbstractRest
                     $contentType = isset($reqBody['content_type'])
                         ? BodyContentType::from($reqBody['content_type'])
                         : ($useMarkdown ? BodyContentType::Markdown : BodyContentType::Html);
-                    return $this->create(
+                    $newId = $this->create(
                         title: $reqBody['title'] ?? null,
                         body: $reqBody['body'] ?? null,
                         canreadBase: $canreadBase,
@@ -295,6 +297,8 @@ abstract class AbstractEntity extends AbstractRest
                         metadata: $metadata,
                         contentType: $contentType,
                     );
+                    $this->assignFolderOnCreate($newId, $reqBody);
+                    return $newId;
                 }
             )(),
             Action::Duplicate => $this->duplicate((bool) ($reqBody['copyFiles'] ?? false), (bool) ($reqBody['linkToOriginal'] ?? false)),
@@ -1068,6 +1072,18 @@ abstract class AbstractEntity extends AbstractRest
         // also prevent modifying immutability of permissions on concrete entities
         if (str_ends_with($params->getTarget(), '_is_immutable') && $this instanceof AbstractConcreteEntity) {
             throw new UnprocessableContentException(_('Cannot modify permissions immutability settings.'));
+        }
+        if ($params->getTarget() === 'folder_id') {
+            if (!$this instanceof AbstractConcreteEntity) {
+                throw new ImproperActionException('Folders are only supported on experiments and resources.');
+            }
+            if ($content !== null) {
+                new Folders($this->Users)->assertBelongsToTeamAndType(
+                    (int) $content,
+                    $this->entityType,
+                    (int) $this->entityData['team'],
+                );
+            }
         }
 
         $Changelog = new Changelog($this);
@@ -1871,10 +1887,31 @@ abstract class AbstractEntity extends AbstractRest
         }
         // we might lose read access after the transfer, so don't readOne() after patch()
         $this->readAfterPatch = false;
+        if ($destinationTeam !== (int) $this->entityData['team'] && $this instanceof AbstractConcreteEntity && !empty($this->entityData['folder_id'])) {
+            $this->update(new EntityParams('folder_id', ''));
+        }
         $this->update(new EntityParams('userid', $userid));
         $this->update(new EntityParams('team', $destinationTeam));
         // transfer uploads, too
         $this->Uploads->transferOwnership($userid);
+    }
+
+    private function assignFolderOnCreate(int $entityId, array $reqBody): void
+    {
+        if (!$this instanceof AbstractConcreteEntity || empty($reqBody['folder_id'])) {
+            return;
+        }
+        $folderId = (int) $reqBody['folder_id'];
+        if ($folderId <= 0) {
+            return;
+        }
+        $teamId = $this->Users->getTeam();
+        new Folders($this->Users)->assertBelongsToTeamAndType($folderId, $this->entityType, $teamId);
+        $sql = sprintf('UPDATE %s SET folder_id = :folder_id WHERE id = :id', $this->entityType->value);
+        $req = $this->Db->prepare($sql);
+        $req->bindValue(':folder_id', $folderId, PDO::PARAM_INT);
+        $req->bindValue(':id', $entityId, PDO::PARAM_INT);
+        $this->Db->execute($req);
     }
 
     private function addToExtendedFilter(string $extendedFilter, array $extendedValues = array()): void

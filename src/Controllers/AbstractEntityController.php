@@ -30,6 +30,7 @@ use Elabftw\Models\AbstractEntity;
 use Elabftw\Models\Changelog;
 use Elabftw\Models\Config;
 use Elabftw\Models\FavTags;
+use Elabftw\Models\Folders;
 use Elabftw\Models\ItemsTypes;
 use Elabftw\Models\Reactions;
 use Elabftw\Models\RequestActions;
@@ -128,6 +129,7 @@ abstract class AbstractEntityController implements ControllerInterface
             'DisplayParams' => $DisplayParams,
             'Entity' => $this->Entity,
             'categoryArr' => $this->categoryArr,
+            'foldersArr' => $this->getFoldersArr(),
             'statusArr' => $this->statusArr,
             'favTagsArr' => $favTagsArr,
             'pageTitle' => $this->getPageTitle(),
@@ -203,6 +205,8 @@ abstract class AbstractEntityController implements ControllerInterface
             'meaningArr' => $this->meaningArr,
             'requestableActionArr' => $this->requestableActionArr,
             'storageUnitsArr' => $this->getStorageUnitsArr(),
+            'foldersArr' => $this->getFoldersArr(),
+            'folderBreadcrumb' => $this->getFolderBreadcrumb(),
             'usersArr' => $this->App->Users->readAllActiveFromTeam(),
             'visibilityArr' => $this->visibilityArr,
         );
@@ -265,6 +269,8 @@ abstract class AbstractEntityController implements ControllerInterface
             'meaningArr' => $this->meaningArr,
             'requestableActionArr' => $this->requestableActionArr,
             'storageUnitsArr' => $this->getStorageUnitsArr(),
+            'foldersArr' => $this->getFoldersArr(),
+            'folderBreadcrumb' => $this->getFolderBreadcrumb(),
             'templatesArr' => $Templates->readAllSimple($DisplayParamsTemplates),
             'itemsTemplatesArr' => $ItemsTypes->readAllSimple($DisplayParamsItemsTypes),
             'usersArr' => $this->App->Users->readAllActiveFromTeam(),
@@ -291,6 +297,29 @@ abstract class AbstractEntityController implements ControllerInterface
             return array();
         }
         return new StorageUnits($this->App->Users, Config::getConfig()->configArr['inventory_require_edit_rights'] === '1')->readAllRecursive();
+    }
+
+    protected function getFoldersArr(): array
+    {
+        if (!$this->Entity instanceof AbstractConcreteEntity || $this->App->Users->getTeam() <= 0) {
+            return array();
+        }
+        return new Folders($this->App->Users)->readAllForTeam($this->Entity->entityType);
+    }
+
+    protected function getFolderBreadcrumb(): array
+    {
+        if (
+            !$this->Entity instanceof AbstractConcreteEntity
+            || empty($this->Entity->entityData['folder_id'])
+        ) {
+            return array();
+        }
+        return new Folders($this->App->Users)->readBreadcrumb(
+            (int) $this->Entity->entityData['folder_id'],
+            $this->Entity->entityType,
+            (int) $this->Entity->entityData['team'],
+        );
     }
 
     // the permissions modal and the user groups filter list every user group the user can see

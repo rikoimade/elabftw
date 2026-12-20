@@ -37,7 +37,7 @@ final class EntityParams extends ContentParams implements ContentParamsInterface
             'book_max_minutes', 'book_max_slots', 'book_cancel_minutes', 'booking_window_days', 'proc_pack_qty', 'rating', 'userid', 'team' => $this->asInt(),
             'content_type' => $this->getEnum(BodyContentType::class, $this->asInt())->value,
             'state' => $this->getState(),
-            'custom_id', 'status', 'category', 'storage', 'qty_stored' => $this->getPositiveIntOrNull(),
+            'custom_id', 'status', 'category', 'folder_id', 'storage', 'qty_stored' => $this->getPositiveIntOrNull(),
             'is_procurable', 'requires_booking_approval', 'book_can_overlap', 'book_is_cancellable', 'book_users_can_in_past', 'is_bookable', 'canread_is_immutable', 'canwrite_is_immutable', 'hide_main_text' => $this->getBinary(),
             'qty_unit' => Check::unit($this->asString()),
             default => throw new ImproperActionException('Invalid update target.'),

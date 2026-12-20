@@ -1,0 +1,31 @@
+type: object
+properties:
+  id:
+    type: integer
+  team:
+    type: integer
+  entity_type:
+    type: string
+    enum: ['experiments', 'items']
+  parent_id:
+    type: integer
+    nullable: true
+  name:
+    type: string
+  color:
+    type: string
+    nullable: true
+  position:
+    type: integer
+  userid:
+    type: integer
+  full_path:
+    type: string
+  depth:
+    type: integer
+  entry_count:
+    type: integer
+  created_at:
+    type: string
+  modified_at:
+    type: string

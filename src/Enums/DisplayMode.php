@@ -16,4 +16,5 @@ enum DisplayMode: string
 {
     case Normal = 'it';
     case Table = 'tb';
+    case Tree = 'tr';
 }

@@ -118,6 +118,8 @@ components:
       $ref: './components/schemas/entity_duplicate.yaml'
     event:
       $ref: './components/schemas/event.yaml'
+    folder:
+      $ref: './components/schemas/folder.yaml'
     experiment:
       $ref: './components/schemas/experiment.yaml'
     entity_template_editable:
@@ -262,6 +264,12 @@ paths:
     $ref: './paths/experiments.yaml'
   /experiments/{id}:
     $ref: './paths/experiments-id.yaml'
+
+  # FOLDERS
+  /folders:
+    $ref: './paths/folders.yaml'
+  /folders/{id}:
+    $ref: './paths/folders-id.yaml'
 
   # INFO
   /info:

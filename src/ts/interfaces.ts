@@ -143,6 +143,7 @@ enum Model {
   Compounds = 'compounds',
   Config = 'config',
   FavTag = 'favtags',
+  Folder = 'folders',
   GhsStatements = 'ghs_statements',
   Idp = 'idps',
   IdpsSources = 'idps_sources',

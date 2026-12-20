@@ -20,6 +20,7 @@ use Elabftw\Enums\Orderby;
 use Elabftw\Enums\Scope;
 use Elabftw\Enums\Sort;
 use Elabftw\Enums\State;
+use Elabftw\Models\Folders;
 use Elabftw\Models\Tags2Entity;
 use Elabftw\Models\Users\Users;
 use Elabftw\Services\Check;
@@ -265,6 +266,33 @@ final class DisplayParams extends BaseQueryParams
         $this->addEntityFilterSql($this->getSqlIn('entity.timestamped', $query->getString('timestamped')));
         // RATING FILTER
         $this->addEntityFilterSql($this->getSqlIn('entity.rating', $query->getString('rating')));
+        // FOLDER FILTER (concrete entities only)
+        if ($this->entityType === EntityType::Experiments || $this->entityType === EntityType::Items) {
+            $folderParam = trim($query->getString('folder'));
+            if ($folderParam !== '') {
+                $lower = strtolower($folderParam);
+                if ($lower === 'unfiled' || $lower === 'null') {
+                    $this->addEntityFilterSql(' AND entity.folder_id IS NULL');
+                } elseif (
+                    $query->getBoolean('include_subfolders')
+                    && Check::id((int) $folderParam) !== false
+                    && (string) ((int) $folderParam) === $folderParam
+                ) {
+                    $subtreeIds = new Folders($this->requester)->readSubtreeIds(
+                        (int) $folderParam,
+                        $this->entityType,
+                        $this->requester->getTeam(),
+                    );
+                    if ($subtreeIds === array()) {
+                        $this->addEntityFilterSql(' AND 1=0');
+                    } else {
+                        $this->addEntityFilterSql(sprintf(' AND entity.folder_id IN (%s)', implode(', ', $subtreeIds)));
+                    }
+                } else {
+                    $this->addEntityFilterSql($this->getSqlIn('entity.folder_id', $folderParam));
+                }
+            }
+        }
     }
 
     /**

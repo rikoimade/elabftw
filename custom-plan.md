@@ -293,12 +293,12 @@ ELABIMG_BASE=elabftw/elabimg:edge ./containers/elabdev/init.sh
 - [x] Live end-to-end verification (HTTPS login, `sidebar-teams-mount` payload with `orgid`, instant team switch `1 → 2`, unauthorized team 403 rejection, missing-CSRF `X-Elab-Need-Auth` handling, compiled webpack chunk).
 
 ### Phase 2 — Hierarchical Folder & Directory View
-- [ ] Generate UUIDv7 DB migration (`folders` table + `folder_id` on `experiments` and `items`), update `src/sql/structure.sql`, run `composer dump-autoload`, test `db:update` → `db:revert` → `db:update`.
-- [ ] Implement `Elabftw\Models\Folders`, `ApiEndpoint::Folders`, `Apiv2Controller` wiring, OpenAPI v2 spec.
-- [ ] Integrate `folder_id` into `AbstractConcreteEntity`, `EntitySqlBuilder`, `Batch`, and `DisplayMode::Tree`.
-- [ ] Build `EntityExplorer.svelte` (nested folder tree, virtual grouping toggle, drag-and-drop move, breadcrumb, create/rename/delete folders) and add 3-way layout toggle in `show.html` / `show.ts`.
-- [ ] Add folder breadcrumb & folder selector on entity `view` and `edit` templates.
-- [ ] Add PHPUnit tests & verify on both `experiments.php` and `database.php`.
+- [x] Generate UUIDv7 DB migration (`migration-01a292a5-dee6-794f-b8a9-6e71448e7470_add-folders.sql` / `.down.sql`), update `src/sql/structure.sql`, run `composer dump-autoload`, and verify `db:update` → `db:revert` → `db:update`.
+- [x] Implement `Elabftw\Models\Folders`, `ApiEndpoint::Folders`, `Apiv2Controller` wiring, and OpenAPI v2 spec (`yarn apidocv2:bundle` passing).
+- [x] Integrate `folder_id` into `AbstractEntity`, `EntitySqlBuilder`, `DisplayParams`, `EntityParams`, `AbstractEntityController`, and `DisplayMode::Tree`.
+- [x] Build `EntityExplorer.svelte` (nested folder tree, virtual Categories/Status grouping tabs, drag-and-drop move & folder reparenting, breadcrumbs, include-subfolders toggle, inline create/rename/delete, subfolder cards) and 3-way layout switcher (`List | Table | Folders`) in `show.html` / `show.ts` + bulk "Move to folder".
+- [x] Add folder breadcrumb on entity `view.html` and auto-saving folder selector on `edit.html`.
+- [x] Add PHPUnit tests (`tests/unit/models/FoldersTest.php` — 6 tests / 31 assertions passing), verify `psalm`, `phpstan`, `php-cs-fixer`, `csslint`, `jslint`, `twigcs`, and live browser flows on `experiments.php` and `database.php`.
 
 ### Phase 3 — Interactive Relation Graph View
 - [ ] Implement `Elabftw\Models\Graph`, `ApiEndpoint::Graph`, `GraphController`, `web/graph.php`, `src/templates/graph.html`, OpenAPI v2 spec, and sidebar link (restart container for nginx allowlist).

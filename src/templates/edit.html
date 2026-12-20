@@ -49,6 +49,26 @@
     {% endif %}
   </div>
 
+  {# FOLDER #}
+  {% if Entity.entityType.value in ['experiments', 'items'] %}
+    <div class='form-inline mb-2'>
+      <label for='folder_id_select' class='col-form-label mr-3 edit-mode-label justify-content-start d-sm-block d-none'>{{ 'Folder'|trans }}</label>
+      <select
+        id='folder_id_select'
+        class='form-control'
+        aria-label='{{ 'Folder'|trans }}'
+        data-trigger='change'
+        data-model='{{ Entity.entityType.value }}/{{ Entity.entityData.id }}'
+        data-target='folder_id'
+      >
+        <option value='0' {{- Entity.entityData.folder_id is empty ? ' selected' }}>{{ 'Unfiled'|trans }}</option>
+        {% for folder in foldersArr|default([]) %}
+          <option value='{{ folder.id }}' {{- Entity.entityData.folder_id == folder.id ? ' selected' }}>{{ folder.full_path }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  {% endif %}
+
   {# TAGS #}
   {% include('edit-tags.html') %}
 

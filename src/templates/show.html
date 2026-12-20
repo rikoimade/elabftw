@@ -513,10 +513,25 @@
     <div class='vertical-separator'></div>
     <div class='d-flex'>
       {# SWITCH LAYOUT #}
-      <button title='{{ 'Switch layout'|trans }}' aria-label='{{ 'Switch layout'|trans }}' type='button' class='btn btn-transparent mr-1' data-action='toggle-items-layout'>
-        <i class='fas fa-fw fa-list'></i>
-        <i class='fas fa-fw fa-table'></i>
-      </button>
+      {% set supportsFolders = Entity.entityType.value in ['experiments', 'items'] %}
+      {% if supportsFolders %}
+        <div class='layout-mode-switcher mr-1' role='group' aria-label='{{ 'Switch layout'|trans }}'>
+          <button type='button' class='layout-mode-btn {{ App.Users.userData.display_mode == 'it' ? 'active' }}' data-action='set-items-layout' data-mode='it' title='{{ 'List view'|trans }}' aria-label='{{ 'List view'|trans }}' aria-pressed='{{ App.Users.userData.display_mode == 'it' ? 'true' : 'false' }}'>
+            <i class='fas fa-fw fa-list' aria-hidden='true'></i>
+          </button>
+          <button type='button' class='layout-mode-btn {{ App.Users.userData.display_mode == 'tb' ? 'active' }}' data-action='set-items-layout' data-mode='tb' title='{{ 'Table view'|trans }}' aria-label='{{ 'Table view'|trans }}' aria-pressed='{{ App.Users.userData.display_mode == 'tb' ? 'true' : 'false' }}'>
+            <i class='fas fa-fw fa-table' aria-hidden='true'></i>
+          </button>
+          <button type='button' class='layout-mode-btn {{ App.Users.userData.display_mode == 'tr' ? 'active' }}' data-action='set-items-layout' data-mode='tr' title='{{ 'Folders view'|trans }}' aria-label='{{ 'Folders view'|trans }}' aria-pressed='{{ App.Users.userData.display_mode == 'tr' ? 'true' : 'false' }}'>
+            <i class='fas fa-fw fa-folder-tree' aria-hidden='true'></i>
+          </button>
+        </div>
+      {% else %}
+        <button title='{{ 'Switch layout'|trans }}' aria-label='{{ 'Switch layout'|trans }}' type='button' class='btn btn-transparent mr-1' data-action='toggle-items-layout'>
+          <i class='fas fa-fw fa-list'></i>
+          <i class='fas fa-fw fa-table'></i>
+        </button>
+      {% endif %}
     <div class='vertical-separator'></div>
 
     <div class='d-flex'>
@@ -623,6 +638,18 @@
                   <option value='{{ status.id }}'>{{ status.title }}</option>
               {% endfor %}
             </select>
+            {% if Entity.entityType.value in ['experiments', 'items'] %}
+              {# CHANGE FOLDER #}
+              <select aria-label='{{ 'Move to folder'|trans }}' name='folder_id' autocomplete='off' class='mr-1 mb-2 form-control'>
+                <option selected disabled value=''>
+                  {{ 'Move to folder'|trans }}
+                </option>
+                <option value='0'>{{ 'Unfiled'|trans }}</option>
+                {% for folder in foldersArr %}
+                  <option value='{{ folder.id }}'>{{ folder.full_path }}</option>
+                {% endfor %}
+              </select>
+            {% endif %}
             {# PERMISSIONS #}
             <button data-action='toggle-modal' data-target='permissionsModal' type='button' class='btn btn-primary mr-1 mb-2'><i class='fas fa-share-nodes fa-fw mr-1' aria-hidden='true'></i>{{ 'Permissions'|trans }}</button>
               {% if pageName == 'database' %}

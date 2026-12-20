@@ -18,6 +18,7 @@ use Elabftw\Enums\EntityType;
 use Elabftw\Enums\State;
 use Elabftw\Exceptions\ImproperActionException;
 use Elabftw\Interfaces\SqlBuilderInterface;
+use Elabftw\Models\AbstractConcreteEntity;
 use Elabftw\Models\AbstractEntity;
 use Elabftw\Models\AbstractTemplateEntity;
 use Elabftw\Models\Experiments;
@@ -177,6 +178,7 @@ final class EntitySqlBuilder implements SqlBuilderInterface
 
         $this->status();
         $this->category();
+        $this->folder();
         $this->comments();
 
         if ($fullSelect) {
@@ -273,6 +275,9 @@ final class EntitySqlBuilder implements SqlBuilderInterface
                 entity.last_signed_by,
                 entity.timestamped,
                 entity.timestampedby';
+            if ($this->entity instanceof AbstractConcreteEntity) {
+                $this->selectSql[] = 'entity.folder_id';
+            }
             // only include columns (created_at, locked_at, timestamped_at, entity.metadata) if actually searching for it
             if (!empty(array_column($this->entity->extendedValues, 'additional_columns'))) {
                 $this->selectSql[] = implode(', ', array_unique(array_column($this->entity->extendedValues, 'additional_columns')));
@@ -293,6 +298,15 @@ final class EntitySqlBuilder implements SqlBuilderInterface
             'LEFT JOIN %s AS categoryt ON (categoryt.id = entity.category)',
             $this->entity->entityType->toCategoryTable()
         );
+    }
+
+    protected function folder(): void
+    {
+        if (!$this->entity instanceof AbstractConcreteEntity) {
+            return;
+        }
+        $this->selectSql[] = 'foldert.name AS folder_name, foldert.color AS folder_color';
+        $this->joinsSql[] = 'LEFT JOIN folders AS foldert ON (foldert.id = entity.folder_id)';
     }
 
     protected function compounds(): void

@@ -122,6 +122,7 @@ CREATE TABLE `experiments` (
   `date` date NOT NULL,
   `body` mediumtext,
   `category` INT UNSIGNED NULL DEFAULT NULL,
+  `folder_id` INT UNSIGNED NULL DEFAULT NULL,
   `custom_id` INT UNSIGNED NULL DEFAULT NULL,
   `status` INT UNSIGNED NULL DEFAULT NULL,
   `rating` tinyint UNSIGNED NOT NULL DEFAULT 0,
@@ -618,6 +619,7 @@ CREATE TABLE `items` (
   `elabid` varchar(255) NOT NULL,
   `rating` tinyint UNSIGNED NOT NULL DEFAULT 0,
   `category` INT UNSIGNED NULL DEFAULT NULL,
+  `folder_id` INT UNSIGNED NULL DEFAULT NULL,
   `custom_id` INT UNSIGNED NULL DEFAULT NULL,
   `locked` tinyint UNSIGNED NOT NULL DEFAULT 0,
   `lockedby` int(10) UNSIGNED DEFAULT NULL,
@@ -3275,6 +3277,39 @@ CREATE TABLE `items_types_body_revisions` (
     FOREIGN KEY (`users_id`) REFERENCES `users` (`userid`)
     ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+--
+-- Table structure for table `folders`
+--
+
+CREATE TABLE `folders` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `team` INT UNSIGNED NOT NULL,
+  `entity_type` VARCHAR(32) NOT NULL,
+  `parent_id` INT UNSIGNED NULL DEFAULT NULL,
+  `name` VARCHAR(255) NOT NULL,
+  `color` VARCHAR(6) NULL DEFAULT NULL,
+  `position` INT UNSIGNED NOT NULL DEFAULT 0,
+  `userid` INT UNSIGNED NOT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `modified_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_folders_team_type_parent` (`team`, `entity_type`, `parent_id`),
+  CONSTRAINT `fk_folders_parent` FOREIGN KEY (`parent_id`) REFERENCES `folders` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_folders_team` FOREIGN KEY (`team`) REFERENCES `teams` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+ALTER TABLE `experiments`
+  ADD KEY `idx_experiments_folder_id` (`folder_id`),
+  ADD CONSTRAINT `fk_experiments_folders_folder_id`
+    FOREIGN KEY (`folder_id`) REFERENCES `folders` (`id`)
+    ON DELETE SET NULL ON UPDATE CASCADE;
+
+ALTER TABLE `items`
+  ADD KEY `idx_items_folder_id` (`folder_id`),
+  ADD CONSTRAINT `fk_items_folders_folder_id`
+    FOREIGN KEY (`folder_id`) REFERENCES `folders` (`id`)
+    ON DELETE SET NULL ON UPDATE CASCADE;
 
 COMMIT;
 

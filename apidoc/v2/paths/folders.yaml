@@ -1,0 +1,76 @@
+summary: Team-scoped hierarchical folders for experiments and resources.
+get:
+  tags: ['Folders']
+  summary: Read all folders in the current team.
+  operationId: read-folders
+  parameters:
+    - name: entity_type
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: ['experiments', 'items']
+      description: Filter folders by entity type.
+  responses:
+    '200':
+      description: A list of folders in the current team.
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '../components/schemas/folder.yaml'
+    '400':
+      $ref: '../components/responses/BadRequest.yaml'
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+post:
+  tags: ['Folders']
+  summary: Create a folder in the current team.
+  operationId: post-folder
+  requestBody:
+    description: Parameters for creating a folder.
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - name
+            - entity_type
+          properties:
+            name:
+              type: string
+              description: Folder name.
+              example: "Project Alpha"
+            entity_type:
+              type: string
+              enum: ['experiments', 'items']
+              description: Whether this folder holds experiments or resources.
+            parent_id:
+              type: integer
+              nullable: true
+              description: Optional parent folder id.
+            color:
+              type: string
+              nullable: true
+              description: Optional 6-character hex color without leading hash.
+              example: "2980b9"
+            position:
+              type: integer
+              minimum: 0
+              description: Optional sort position.
+  responses:
+    '201':
+      description: The folder has been created.
+      headers:
+        location:
+          description: A URL to the created folder.
+          schema:
+            type: string
+    '400':
+      $ref: '../components/responses/BadRequest.yaml'
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+    '403':
+      $ref: '../components/responses/Forbidden.yaml'

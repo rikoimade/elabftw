@@ -1,0 +1,86 @@
+summary: Actions on a specific folder.
+parameters:
+  - name: id
+    in: path
+    description: ID of the folder.
+    required: true
+    schema:
+      type: integer
+get:
+  tags: ['Folders']
+  summary: Read a folder.
+  operationId: read-folder
+  responses:
+    '200':
+      description: A folder with its full hierarchical path and visible entry count.
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas/folder.yaml'
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+    '404':
+      $ref: '../components/responses/NotFound.yaml'
+patch:
+  tags: ['Folders']
+  summary: Modify or move a folder.
+  operationId: patch-folder
+  requestBody:
+    description: Parameters for modifying a folder.
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          minProperties: 1
+          properties:
+            name:
+              type: string
+            parent_id:
+              type: integer
+              nullable: true
+            color:
+              type: string
+              nullable: true
+            position:
+              type: integer
+              minimum: 0
+  responses:
+    '200':
+      description: The updated folder.
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas/folder.yaml'
+    '400':
+      $ref: '../components/responses/BadRequest.yaml'
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+    '403':
+      $ref: '../components/responses/Forbidden.yaml'
+    '404':
+      $ref: '../components/responses/NotFound.yaml'
+delete:
+  tags: ['Folders']
+  summary: Delete a folder.
+  description: |
+    Deletes a folder without ever deleting lab records. By default (`recursive=false`), direct child
+    folders and entries are moved up to the deleted folder's parent. With `recursive=true`, child
+    folders are deleted as well and entries inside them become unfiled (`folder_id = null`).
+  operationId: delete-folder
+  parameters:
+    - name: recursive
+      in: query
+      required: false
+      schema:
+        type: boolean
+      description: Also delete descendant folders instead of reparenting them.
+  responses:
+    '204':
+      description: The folder was deleted.
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+    '403':
+      $ref: '../components/responses/Forbidden.yaml'
+    '404':
+      $ref: '../components/responses/NotFound.yaml'
