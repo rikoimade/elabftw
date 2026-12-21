@@ -8,9 +8,10 @@ set -euo pipefail
 #   ./setup.sh https://172.20.69.10:3148 3148
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 cd "$SCRIPT_DIR"
 
-IMAGE="${ELABFTW_IMAGE:-ghcr.io/rikoimade/elabftw:custom}"
+IMAGE="${ELABFTW_IMAGE:-elabftw-custom:local}"
 HTTPS_PORT="${2:-3148}"
 
 if [ -n "${1:-}" ]; then
@@ -45,8 +46,8 @@ fi
 if docker image inspect "$IMAGE" >/dev/null 2>&1; then
     echo "Using existing local image ${IMAGE}..."
 else
-    echo "Pulling ${IMAGE} (to generate a valid eLabFTW SECRET_KEY)..."
-    docker pull "$IMAGE"
+    echo "Building ${IMAGE} locally (also used to generate a valid eLabFTW SECRET_KEY)..."
+    docker build -t "$IMAGE" -f "${SCRIPT_DIR}/Dockerfile" "$REPO_ROOT"
 fi
 
 SECRET_KEY="$(docker run --rm --entrypoint /bin/sh "$IMAGE" -c "php -d memory_limit=16M -d open_basedir='' bin/init tools:genkey" | tr -d '\r\n')"

@@ -3,8 +3,10 @@
 # from elabftw/elabimg:edge and rebuilds only Composer dependencies and
 # production frontend assets (JS/CSS/Brotli/Peggy parser/BuildInfo).
 #
-# Build from the repository root:
-#   docker build -t ghcr.io/rikoimade/elabftw:custom -f containers/deploy-test/Dockerfile .
+# Build from containers/deploy-test/:
+#   docker compose up -d --build
+# Or directly from the repository root:
+#   docker build -t elabftw-custom:local -f containers/deploy-test/Dockerfile .
 
 ARG ELABIMG_BASE=elabftw/elabimg:edge
 ARG ELABFTW_VERSION=

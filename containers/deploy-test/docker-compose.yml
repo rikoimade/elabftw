@@ -1,11 +1,11 @@
-# Test deployment stack for the custom eLabFTW fork (Intel NUC / Linux amd64)
+# Test deployment stack for the custom eLabFTW fork (built locally on the server)
 #
-# Quick start:
-#   1. ./setup.sh https://<NUC-IP-OR-HOST>:3148
-#   2. docker compose pull && docker compose up -d
-#   3. Open https://<NUC-IP-OR-HOST>:3148
+# First-time setup (from a git clone on the server):
+#   1. ./setup.sh https://<SERVER-IP-OR-HOST>:3148
+#   2. docker compose up -d --build
+#   3. Open https://<SERVER-IP-OR-HOST>:3148
 #
-# To build locally on the NUC instead of pulling from GHCR:
+# Updating after `git pull`:
 #   docker compose up -d --build
 
 name: elabftw-test
@@ -15,7 +15,7 @@ networks:
 
 services:
   web:
-    image: ${ELABFTW_IMAGE:-ghcr.io/rikoimade/elabftw:custom}
+    image: ${ELABFTW_IMAGE:-elabftw-custom:local}
     build:
       context: ../..
       dockerfile: containers/deploy-test/Dockerfile
