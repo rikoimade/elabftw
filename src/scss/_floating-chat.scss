@@ -810,6 +810,45 @@
   }
 }
 
+.floating-chat-table-wrap {
+  margin: 6px 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.floating-chat-table {
+  background: var(--chat-surface);
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  width: 100%;
+
+  th,
+  td {
+    border: 1px solid var(--chat-border);
+    padding: 5px 8px;
+    vertical-align: top;
+  }
+
+  th {
+    background: var(--chat-surface-subtle);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+}
+
+.floating-chat-quote {
+  border-left: 3px solid var(--chat-accent);
+  color: var(--chat-text-muted);
+  margin: 6px 0;
+  padding: 2px 0 2px 10px;
+}
+
+.floating-chat-link {
+  color: var(--chat-accent);
+  text-decoration: underline;
+}
+
 .floating-chat-refs {
   display: flex;
   flex-direction: column;

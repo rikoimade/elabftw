@@ -94,16 +94,24 @@
     selectedUids: string[];
   }
 
-  interface InlineSegment {
-    kind: 'text' | 'bold' | 'italic' | 'code' | 'math';
-    text: string;
-  }
+  type InlineSegment =
+    | { kind: 'text'; text: string }
+    | { kind: 'code'; text: string }
+    | { kind: 'math'; text: string }
+    | { kind: 'bold'; children: InlineSegment[] }
+    | { kind: 'italic'; children: InlineSegment[] }
+    | { kind: 'strike'; children: InlineSegment[] }
+    | { kind: 'link'; text: string; href: string };
+
+  type TableAlign = 'left' | 'center' | 'right';
 
   type RichBlock =
     | { kind: 'code'; text: string }
     | { kind: 'math'; text: string }
     | { kind: 'heading'; segments: InlineSegment[] }
     | { kind: 'hr' }
+    | { kind: 'quote'; lines: InlineSegment[][] }
+    | { kind: 'table'; headers: InlineSegment[][]; aligns: TableAlign[]; rows: InlineSegment[][][] }
     | { kind: 'list'; items: InlineSegment[][] }
     | { kind: 'olist'; items: InlineSegment[][] }
     | { kind: 'paragraph'; segments: InlineSegment[] };
@@ -563,10 +571,24 @@
     }
   }
 
-  function parseInlineSegments(line: string): InlineSegment[] {
+  function isSafeHref(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+    try {
+      const parsed = new URL(trimmed, window.location.origin);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+
+  function parseInlineSegments(line: string, depth = 0): InlineSegment[] {
+    if (depth > 4) {
+      return [{ kind: 'text', text: line }];
+    }
     const segments: InlineSegment[] = [];
-    // Match inline code and LaTeX math spans before bold/italic so symbols like * or _ inside equations stay intact.
-    const regex = /(`[^`]+`|\$\$[^$\n]+\$\$|\\\[[^\n]+?\\\]|\\\([^\n]+?\\\)|\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)\$|\*\*[^*]+\*\*|\*[^*\n]+\*)/g;
+    // Match inline code and LaTeX math spans before bold/italic/links so math operators stay intact.
+    const regex = /(`[^`]+`|\$\$[^$\n]+\$\$|\\\[[^\n]+?\\\]|\\\([^\n]+?\\\)|\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)\$|\[[^\]\n]+\]\((?:https?:\/\/|\/)[^)\s]+\)|\*\*(?!\s)(?:(?!\*\*)[^\n])+?(?<!\s)\*\*|~~(?!\s)(?:(?!~~)[^\n])+?(?<!\s)~~|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -584,10 +606,19 @@
         || (token.startsWith('$') && token.endsWith('$'))
       ) {
         segments.push({ kind: 'math', text: token });
+      } else if (token.startsWith('[')) {
+        const linkMatch = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(token);
+        if (linkMatch && isSafeHref(linkMatch[2])) {
+          segments.push({ kind: 'link', text: linkMatch[1], href: linkMatch[2] });
+        } else {
+          segments.push({ kind: 'text', text: token });
+        }
       } else if (token.startsWith('**') && token.endsWith('**')) {
-        segments.push({ kind: 'bold', text: token.slice(2, -2) });
+        segments.push({ kind: 'bold', children: parseInlineSegments(token.slice(2, -2), depth + 1) });
+      } else if (token.startsWith('~~') && token.endsWith('~~')) {
+        segments.push({ kind: 'strike', children: parseInlineSegments(token.slice(2, -2), depth + 1) });
       } else if (token.startsWith('*') && token.endsWith('*')) {
-        segments.push({ kind: 'italic', text: token.slice(1, -1) });
+        segments.push({ kind: 'italic', children: parseInlineSegments(token.slice(1, -1), depth + 1) });
       }
       lastIndex = regex.lastIndex;
     }
@@ -597,6 +628,51 @@
     }
 
     return segments.length > 0 ? segments : [{ kind: 'text', text: line }];
+  }
+
+  function splitTableRow(raw: string): string[] {
+    let trimmed = raw.trim();
+    if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+    if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+    const cells: string[] = [];
+    let current = '';
+    for (let idx = 0; idx < trimmed.length; idx++) {
+      if (trimmed[idx] === '\\' && trimmed[idx + 1] === '|') {
+        current += '|';
+        idx += 1;
+      } else if (trimmed[idx] === '|') {
+        cells.push(current.trim());
+        current = '';
+      } else {
+        current += trimmed[idx];
+      }
+    }
+    cells.push(current.trim());
+    return cells;
+  }
+
+  function parseTableSeparator(raw: string): TableAlign[] | null {
+    const trimmed = raw.trim();
+    if (!trimmed.includes('|') || !trimmed.includes('-')) return null;
+    const cells = splitTableRow(trimmed);
+    if (cells.length === 0) return null;
+    const aligns: TableAlign[] = [];
+    for (const cell of cells) {
+      if (!/^:?-{3,}:?$/.test(cell)) return null;
+      if (cell.startsWith(':') && cell.endsWith(':')) aligns.push('center');
+      else if (cell.endsWith(':')) aligns.push('right');
+      else aligns.push('left');
+    }
+    return aligns;
+  }
+
+  function isTableStart(lines: string[], idx: number): boolean {
+    if (idx + 1 >= lines.length) return false;
+    const headerLine = lines[idx].trim();
+    if (!headerLine.includes('|')) return false;
+    const aligns = parseTableSeparator(lines[idx + 1]);
+    if (!aligns) return false;
+    return splitTableRow(headerLine).length === aligns.length;
   }
 
   function isDisplayMathBlockStart(trimmed: string): boolean {
@@ -680,8 +756,32 @@
         continue;
       }
 
-      if (/^#{1,4}\s+/.test(trimmed)) {
-        blocks.push({ kind: 'heading', segments: parseInlineSegments(trimmed.replace(/^#{1,4}\s+/, '')) });
+      // GFM pipe tables
+      if (isTableStart(lines, i)) {
+        const rawHeaders = splitTableRow(lines[i]);
+        const aligns = parseTableSeparator(lines[i + 1]) ?? rawHeaders.map((): TableAlign => 'left');
+        const colCount = aligns.length;
+        const headers = rawHeaders.slice(0, colCount).map(cell => parseInlineSegments(cell));
+        i += 2;
+        const rows: InlineSegment[][][] = [];
+        while (i < lines.length) {
+          const rowTrim = lines[i].trim();
+          if (rowTrim === '' || !rowTrim.includes('|')) break;
+          if (isTableStart(lines, i)) break;
+          const rawCells = splitTableRow(rowTrim);
+          const padded: InlineSegment[][] = [];
+          for (let c = 0; c < colCount; c++) {
+            padded.push(parseInlineSegments(rawCells[c] ?? ''));
+          }
+          rows.push(padded);
+          i += 1;
+        }
+        blocks.push({ kind: 'table', headers, aligns, rows });
+        continue;
+      }
+
+      if (/^#{1,6}\s+/.test(trimmed)) {
+        blocks.push({ kind: 'heading', segments: parseInlineSegments(trimmed.replace(/^#{1,6}\s+/, '')) });
         i += 1;
         continue;
       }
@@ -692,10 +792,25 @@
         continue;
       }
 
-      if (/^[-*]\s+/.test(trimmed)) {
+      if (/^>\s?/.test(trimmed)) {
+        const quoteLines: InlineSegment[][] = [];
+        while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+          const qText = lines[i].trim().replace(/^>\s?/, '');
+          if (qText !== '') {
+            quoteLines.push(parseInlineSegments(qText));
+          }
+          i += 1;
+        }
+        if (quoteLines.length > 0) {
+          blocks.push({ kind: 'quote', lines: quoteLines });
+        }
+        continue;
+      }
+
+      if (/^[-*+]\s+/.test(trimmed)) {
         const items: InlineSegment[][] = [];
-        while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
-          items.push(parseInlineSegments(lines[i].trim().replace(/^[-*]\s+/, '')));
+        while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+          items.push(parseInlineSegments(lines[i].trim().replace(/^[-*+]\s+/, '')));
           i += 1;
         }
         blocks.push({ kind: 'list', items });
@@ -721,9 +836,11 @@
             lines[i].trim() !== ''
             && !lines[i].trim().startsWith('```')
             && !isDisplayMathBlockStart(lines[i].trim())
-            && !/^#{1,4}\s+/.test(lines[i].trim())
+            && !isTableStart(lines, i)
+            && !/^#{1,6}\s+/.test(lines[i].trim())
             && !/^([-*_])\1{2,}$/.test(lines[i].trim())
-            && !/^[-*]\s+/.test(lines[i].trim())
+            && !/^>\s?/.test(lines[i].trim())
+            && !/^[-*+]\s+/.test(lines[i].trim())
             && !/^\d+\.\s+/.test(lines[i].trim())
           )
         )
@@ -975,6 +1092,31 @@
     };
   });
 </script>
+
+{#snippet renderSegments(segments: InlineSegment[])}
+  {#each segments as seg, si (si)}
+    {#if seg.kind === 'bold'}
+      <strong>{@render renderSegments(seg.children)}</strong>
+    {:else if seg.kind === 'italic'}
+      <em>{@render renderSegments(seg.children)}</em>
+    {:else if seg.kind === 'strike'}
+      <del>{@render renderSegments(seg.children)}</del>
+    {:else if seg.kind === 'code'}
+      <code class='floating-chat-inline-code'>{seg.text}</code>
+    {:else if seg.kind === 'math'}
+      <span class='floating-chat-math-inline'>{seg.text}</span>
+    {:else if seg.kind === 'link'}
+      <a
+        class='floating-chat-link'
+        href={seg.href}
+        target={seg.href.startsWith('/') ? undefined : '_blank'}
+        rel={seg.href.startsWith('/') ? undefined : 'noopener noreferrer'}
+      >{seg.text}</a>
+    {:else}
+      {seg.text}
+    {/if}
+  {/each}
+{/snippet}
 
 {#if isEnabled}
   <div class='floating-chat-root' class:is-open={isOpen} class:is-expanded={isExpanded}>
@@ -1348,78 +1490,49 @@
                       <div class='floating-chat-math-block'>{block.text}</div>
                     {:else if block.kind === 'hr'}
                       <hr class='floating-chat-hr' />
-                    {:else if block.kind === 'heading'}
-                      <p class='floating-chat-heading'>
-                        {#each block.segments as seg, si (si)}
-                          {#if seg.kind === 'bold'}
-                            <strong>{seg.text}</strong>
-                          {:else if seg.kind === 'italic'}
-                            <em>{seg.text}</em>
-                          {:else if seg.kind === 'code'}
-                            <code class='floating-chat-inline-code'>{seg.text}</code>
-                          {:else if seg.kind === 'math'}
-                            <span class='floating-chat-math-inline'>{seg.text}</span>
-                          {:else}
-                            {seg.text}
-                          {/if}
+                    {:else if block.kind === 'quote'}
+                      <blockquote class='floating-chat-quote'>
+                        {#each block.lines as qLine, qi (qi)}
+                          <p class='floating-chat-para'>{@render renderSegments(qLine)}</p>
                         {/each}
-                      </p>
+                      </blockquote>
+                    {:else if block.kind === 'table'}
+                      <div class='floating-chat-table-wrap'>
+                        <table class='floating-chat-table'>
+                          <thead>
+                            <tr>
+                              {#each block.headers as cell, ci (ci)}
+                                <th style={`text-align:${block.aligns[ci] ?? 'left'}`}>{@render renderSegments(cell)}</th>
+                              {/each}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {#each block.rows as row, ri (ri)}
+                              <tr>
+                                {#each row as cell, ci (ci)}
+                                  <td style={`text-align:${block.aligns[ci] ?? 'left'}`}>{@render renderSegments(cell)}</td>
+                                {/each}
+                              </tr>
+                            {/each}
+                          </tbody>
+                        </table>
+                      </div>
+                    {:else if block.kind === 'heading'}
+                      <p class='floating-chat-heading'>{@render renderSegments(block.segments)}</p>
                     {:else if block.kind === 'list'}
                       <ul class='floating-chat-list'>
                         {#each block.items as item, ii (ii)}
-                          <li>
-                            {#each item as seg, si (si)}
-                              {#if seg.kind === 'bold'}
-                                <strong>{seg.text}</strong>
-                              {:else if seg.kind === 'italic'}
-                                <em>{seg.text}</em>
-                              {:else if seg.kind === 'code'}
-                                <code class='floating-chat-inline-code'>{seg.text}</code>
-                              {:else if seg.kind === 'math'}
-                                <span class='floating-chat-math-inline'>{seg.text}</span>
-                              {:else}
-                                {seg.text}
-                              {/if}
-                            {/each}
-                          </li>
+                          <li>{@render renderSegments(item)}</li>
                         {/each}
                       </ul>
                     {:else if block.kind === 'olist'}
                       <ol class='floating-chat-olist'>
                         {#each block.items as item, ii (ii)}
-                          <li>
-                            {#each item as seg, si (si)}
-                              {#if seg.kind === 'bold'}
-                                <strong>{seg.text}</strong>
-                              {:else if seg.kind === 'italic'}
-                                <em>{seg.text}</em>
-                              {:else if seg.kind === 'code'}
-                                <code class='floating-chat-inline-code'>{seg.text}</code>
-                              {:else if seg.kind === 'math'}
-                                <span class='floating-chat-math-inline'>{seg.text}</span>
-                              {:else}
-                                {seg.text}
-                              {/if}
-                            {/each}
-                          </li>
+                          <li>{@render renderSegments(item)}</li>
                         {/each}
                       </ol>
                     {:else}
-                      <p class='floating-chat-para'>
-                        {#each block.segments as seg, si (si)}
-                          {#if seg.kind === 'bold'}
-                            <strong>{seg.text}</strong>
-                          {:else if seg.kind === 'italic'}
-                            <em>{seg.text}</em>
-                          {:else if seg.kind === 'code'}
-                            <code class='floating-chat-inline-code'>{seg.text}</code>
-                          {:else if seg.kind === 'math'}
-                            <span class='floating-chat-math-inline'>{seg.text}</span>
-                          {:else}
-                            {seg.text}
-                          {/if}
-                        {/each}
-                      </p>
+                      <p class='floating-chat-para'>{@render renderSegments(block.segments)}</p>
                     {/if}
                   {/each}
 
