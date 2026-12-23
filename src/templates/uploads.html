@@ -220,9 +220,14 @@
     {% set plottableUploads = [] %}
     {% for u in Entity.entityData.uploads|default([]) %}
       {% set uExt = u.real_name|getExt %}
-      {% if uExt matches '/^(brml|bmrl|xrdml|ras|uxd|xye|jdx|dx|vms|opj|opju|csv|tsv|xy|dat|txt|asc)$/i' and u.state != enum('Elabftw\\Enums\\State').Archived.value %}
+      {% if uExt matches '/^(brml|bmrl|eva|tif|tiff|xrdml|ras|uxd|xye|jdx|dx|vms|opj|opju|csv|tsv|xy|dat|txt|asc)$/i' and u.state != enum('Elabftw\\Enums\\State').Archived.value %}
         {% set uUrl = 'app/download.php?f=' ~ (u.long_name|e('url')) ~ '&storage=' ~ u.storage ~ '&name=' ~ (u.real_name|e('url')) ~ (accessKey ? '&access_key=' ~ (accessKey|e('url')) : '') %}
-        {% set plottableUploads = plottableUploads|merge([{'id': u.id, 'name': u.real_name, 'url': uUrl}]) %}
+        {% set uEntry = {'id': u.id, 'name': u.real_name, 'url': uUrl} %}
+        {% if uExt matches '/^(tif|tiff)$/i' %}
+          {% set uThumb = 'app/download.php?f=' ~ ((u.long_name ~ '_th.jpg')|e('url')) ~ '&storage=' ~ u.storage ~ '&name=' ~ (u.real_name|e('url')) ~ (accessKey ? '&access_key=' ~ (accessKey|e('url')) : '') %}
+          {% set uEntry = uEntry|merge({'thumbUrl': uThumb}) %}
+        {% endif %}
+        {% set plottableUploads = plottableUploads|merge([uEntry]) %}
       {% endif %}
     {% endfor %}
     {% if plottableUploads|length > 0 %}

@@ -10,6 +10,7 @@ export interface AttachedPlotFile {
   id: number;
   name: string;
   url: string;
+  thumbUrl?: string;
 }
 
 export interface ParsedDataset {
@@ -179,56 +180,94 @@ export function detectPeaks(
   xrdWavelength: number | null,
   maxPeaks = 12,
 ): DetectedPeak[] {
-  if (points.length < 3) return [];
+  const n = points.length;
+  if (n < 5) return [];
+
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   for (const pt of points) {
     if (pt.y < minY) minY = pt.y;
     if (pt.y > maxY) maxY = pt.y;
   }
-  const span = maxY - minY;
-  if (span <= 0) return [];
+  const rawSpan = maxY - minY;
+  if (rawSpan <= 0) return [];
 
-  const minProm = span * Math.max(0.01, prominenceFraction);
-  const window = Math.max(1, Math.min(8, Math.floor(points.length / 80)));
-  const candidates: Array<{ x: number; y: number; prominence: number }> = [];
+  // Light prefix-sum moving average removes Poisson shot noise on high-density scans
+  // (e.g. 17k-point Bruker XRD) without shifting peak centers.
+  const smoothRadius = n >= 500 ? Math.min(18, Math.floor(n / 450)) : 0;
+  const smoothY = new Float64Array(n);
+  if (smoothRadius > 0) {
+    const prefix = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + points[i].y;
+    for (let i = 0; i < n; i++) {
+      const lo = Math.max(0, i - smoothRadius);
+      const hi = Math.min(n - 1, i + smoothRadius);
+      smoothY[i] = (prefix[hi + 1] - prefix[lo]) / (hi - lo + 1);
+    }
+  } else {
+    for (let i = 0; i < n; i++) smoothY[i] = points[i].y;
+  }
 
-  for (let i = window; i < points.length - window; i++) {
-    const y = points[i].y;
+  let sMin = Number.POSITIVE_INFINITY;
+  let sMax = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < n; i++) {
+    if (smoothY[i] < sMin) sMin = smoothY[i];
+    if (smoothY[i] > sMax) sMax = smoothY[i];
+  }
+  const sSpan = sMax - sMin;
+  if (sSpan <= 0) return [];
+
+  const minProm = sSpan * Math.max(0.01, prominenceFraction);
+  const localRadius = Math.max(2, Math.min(24, Math.floor(n / 350)));
+  const candidates: Array<{ idx: number; x: number; y: number; prominence: number }> = [];
+
+  for (let i = localRadius; i < n - localRadius; i++) {
+    const y = smoothY[i];
     let isMax = true;
-    let leftMin = y;
-    let rightMin = y;
-
-    for (let j = i - window; j <= i + window; j++) {
-      if (j !== i && points[j].y > y) {
+    for (let j = i - localRadius; j <= i + localRadius; j++) {
+      if (j !== i && smoothY[j] > y) {
         isMax = false;
         break;
       }
     }
     if (!isMax) continue;
 
-    for (let j = i - 1; j >= Math.max(0, i - window * 6); j--) {
-      if (points[j].y < leftMin) leftMin = points[j].y;
-      if (points[j].y > y) break;
+    // True topographic prominence: walk until a strictly higher point on each side.
+    let leftMin = y;
+    for (let j = i - 1; j >= 0; j--) {
+      if (smoothY[j] < leftMin) leftMin = smoothY[j];
+      if (smoothY[j] > y) break;
     }
-    for (let j = i + 1; j <= Math.min(points.length - 1, i + window * 6); j++) {
-      if (points[j].y < rightMin) rightMin = points[j].y;
-      if (points[j].y > y) break;
+    let rightMin = y;
+    for (let j = i + 1; j < n; j++) {
+      if (smoothY[j] < rightMin) rightMin = smoothY[j];
+      if (smoothY[j] > y) break;
     }
 
     const prominence = y - Math.max(leftMin, rightMin);
     if (prominence >= minProm) {
-      candidates.push({ x: points[i].x, y, prominence });
+      candidates.push({ idx: i, x: points[i].x, y: points[i].y, prominence });
     }
   }
 
-  candidates.sort((a, b) => b.y - a.y);
-  const top = candidates.slice(0, maxPeaks).sort((a, b) => a.x - b.x);
-  return top.map(p => ({
+  // Greedily pick most prominent peaks while enforcing minimum X separation so labels never pile up.
+  const xSpan = Math.abs(points[n - 1].x - points[0].x);
+  const minSeparation = xSpan * 0.015;
+  candidates.sort((a, b) => b.prominence - a.prominence);
+
+  const selected: Array<{ x: number; y: number; prominence: number }> = [];
+  for (const cand of candidates) {
+    if (selected.some(s => Math.abs(s.x - cand.x) < minSeparation)) continue;
+    selected.push(cand);
+    if (selected.length >= maxPeaks) break;
+  }
+
+  selected.sort((a, b) => a.x - b.x);
+  return selected.map(p => ({
     seriesName,
     x: p.x,
     y: p.y,
-    relIntensity: span > 0 ? ((p.y - minY) / span) * 100 : 100,
+    relIntensity: rawSpan > 0 ? ((p.y - minY) / rawSpan) * 100 : 100,
     dSpacingAngstrom: xrdWavelength !== null ? braggDSpacing(p.x, xrdWavelength) : null,
   }));
 }

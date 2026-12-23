@@ -28,9 +28,10 @@
   {# ACTIONS #}
   <td>
     {% set isInstrument = ext in constant('Elabftw\\Elabftw\\Extensions::INSTRUMENT') %}
-    {% if isInstrument or ext matches '/^(csv|tsv|xy|dat|txt|asc)$/i' %}
-      <button type='button' class='btn btn-ghost' data-action='plot-upload-data' data-uploadid='{{ upload.id }}' title='{{ isInstrument ? 'Inspect metadata & plot'|trans : 'Plot XY data'|trans }}' aria-label='{{ isInstrument ? 'Inspect metadata & plot'|trans : 'Plot XY data'|trans }}'>
-        <i class='fas fa-chart-line fa-fw' aria-hidden='true'></i>
+    {% set isMicroscopyTiff = ext matches '/^(tif|tiff)$/i' %}
+    {% if isInstrument or isMicroscopyTiff or ext matches '/^(csv|tsv|xy|dat|txt|asc)$/i' %}
+      <button type='button' class='btn btn-ghost' data-action='plot-upload-data' data-uploadid='{{ upload.id }}' title='{{ isMicroscopyTiff ? 'Inspect microscopy metadata'|trans : (isInstrument ? 'Inspect metadata & plot'|trans : 'Plot XY data'|trans) }}' aria-label='{{ isMicroscopyTiff ? 'Inspect microscopy metadata'|trans : (isInstrument ? 'Inspect metadata & plot'|trans : 'Plot XY data'|trans) }}'>
+        <i class='fas {{ isMicroscopyTiff ? 'fa-microscope' : 'fa-chart-line' }} fa-fw' aria-hidden='true'></i>
       </button>
     {% endif %}
     <a target='_blank' href='app/download.php?f={{ upload.long_name|e('url') }}&amp;name={{ upload.real_name|e('url') }}&amp;storage={{ upload.storage }}{% if accessKey %}&amp;access_key={{ accessKey|e('url') }}{% endif %}' rel='noopener' title='{{ 'Download'|trans }}' aria-label='{{ 'Download'|trans }}' class='btn btn-ghost'>

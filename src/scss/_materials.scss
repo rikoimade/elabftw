@@ -315,11 +315,28 @@
   padding: 1px 7px;
 }
 
+.mat-inst-meta-body {
+  align-items: flex-start;
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.mat-inst-preview-img {
+  border: 1px solid var(--firstlevel);
+  border-radius: 6px;
+  flex: 0 0 auto;
+  max-height: 150px;
+  max-width: 150px;
+  object-fit: contain;
+}
+
 .mat-inst-meta-grid {
   display: grid;
+  flex: 1;
   gap: 6px 12px;
   grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
-  padding: 8px 10px;
+  min-width: 0;
 }
 
 .mat-inst-meta-cell {

@@ -84,9 +84,14 @@
     reverseX = p.reverseX;
   }
 
-  async function ingestBuffer(buffer: ArrayBuffer, filename: string, fileId: string): Promise<void> {
+  async function ingestBuffer(
+    buffer: ArrayBuffer,
+    filename: string,
+    fileId: string,
+    thumbUrl?: string,
+  ): Promise<void> {
     const res = await parseInstrumentFile(buffer, filename, fileId, datasets.length);
-    if (datasets.length === 0) {
+    if (res.datasets.length > 0 && datasets.length === 0) {
       applyPreset(res.suggestedPreset);
       if (res.xLabel) xAxisLabel = res.xLabel;
       if (res.yLabel) yAxisLabel = res.yLabel;
@@ -104,7 +109,8 @@
       datasets = [...datasets, ...res.datasets];
     }
     if (res.metadata) {
-      metadataList = [...metadataList.filter(m => m.fileId !== fileId), res.metadata];
+      const enriched = thumbUrl ? { ...res.metadata, previewUrl: thumbUrl } : res.metadata;
+      metadataList = [...metadataList.filter(m => m.fileId !== fileId), enriched];
     }
     zoomRange = null;
   }
@@ -127,7 +133,7 @@
         throw new Error(`HTTP ${resp.status} loading ${file.name}`);
       }
       const buffer = await resp.arrayBuffer();
-      await ingestBuffer(buffer, file.name, filePrefix);
+      await ingestBuffer(buffer, file.name, filePrefix, file.thumbUrl);
       loadedUrls = { ...loadedUrls, [file.url]: true };
     } catch (err) {
       errorMessage = err instanceof Error ? err.message : 'Failed to parse instrument/data file.';
@@ -161,6 +167,18 @@
 
   function removeMetadata(fileId: string): void {
     metadataList = metadataList.filter(m => m.fileId !== fileId);
+    const match = fileId.match(/^upload_(\d+)$/);
+    if (match) {
+      const stillHasSeries = datasets.some(d => d.id === fileId || d.id.startsWith(`${fileId}_`));
+      if (!stillHasSeries) {
+        const matched = attachedFiles.find(f => f.id === Number(match[1]));
+        if (matched && loadedUrls[matched.url]) {
+          const next = { ...loadedUrls };
+          delete next[matched.url];
+          loadedUrls = next;
+        }
+      }
+    }
   }
 
   function handlePasteLoad(): void {
@@ -515,7 +533,7 @@
     {#if allowLocalUpload}
       <label class='btn btn-sm btn-secondary mb-0'>
         <i class='fas fa-upload fa-fw mr-1' aria-hidden='true'></i>Load Data / Instrument File
-        <input type='file' accept='.brml,.bmrl,.xrdml,.ras,.uxd,.xye,.jdx,.dx,.vms,.opj,.opju,.csv,.tsv,.xy,.dat,.txt,.asc' multiple hidden onchange={handleLocalFiles} />
+        <input type='file' accept='.brml,.bmrl,.eva,.tif,.tiff,.xrdml,.ras,.uxd,.xye,.jdx,.dx,.vms,.opj,.opju,.csv,.tsv,.xy,.dat,.txt,.asc' multiple hidden onchange={handleLocalFiles} />
       </label>
       <button type='button' class='btn btn-sm btn-secondary' onclick={() => { showPasteBox = !showPasteBox; }}>
         <i class='fas fa-paste fa-fw mr-1' aria-hidden='true'></i>Paste XY
@@ -577,14 +595,19 @@
               </button>
             </div>
           </div>
-          <dl class='mat-inst-meta-grid mb-0'>
-            {#each meta.entries as item (`${meta.fileId}_${item.key}`)}
-              <div class='mat-inst-meta-cell'>
-                <dt>{item.key}</dt>
-                <dd>{item.value}</dd>
-              </div>
-            {/each}
-          </dl>
+          <div class='mat-inst-meta-body'>
+            {#if meta.previewUrl}
+              <img class='mat-inst-preview-img' src={meta.previewUrl} alt={meta.filename} />
+            {/if}
+            <dl class='mat-inst-meta-grid mb-0'>
+              {#each meta.entries as item (`${meta.fileId}_${item.key}`)}
+                <div class='mat-inst-meta-cell'>
+                  <dt>{item.key}</dt>
+                  <dd>{item.value}</dd>
+                </div>
+              {/each}
+            </dl>
+          </div>
         </div>
       {/each}
     </div>
@@ -779,7 +802,7 @@
     <div class='mat-plotter-empty'>
       {attachedFiles.length > 0
         ? 'Select one or more attached instrument or data files above to inspect metadata and plot curves.'
-        : 'Load a native instrument file (.brml, .opj, .xrdml, .ras, .uxd, .jdx, .vms) or tabular file (.csv, .tsv, .xy, .xye, .dat) to inspect metadata and plot spectra/diffractograms.'}
+        : 'Load a native instrument file (.brml, .eva, .opj, .tif/.tiff TEM/SEM, .xrdml, .ras, .uxd, .jdx, .vms) or tabular file (.csv, .tsv, .xy, .xye, .dat) to inspect metadata and plot spectra/diffractograms.'}
     </div>
   {/if}
 </div>

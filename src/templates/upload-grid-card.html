@@ -25,7 +25,13 @@
       {# old timestamp pdf don't have a thumbnail, so don't try to display one for them #}
       {% if ext matches '/(bmp|jpg|jpeg|png|gif|tif|tiff|pdf|eps|svg|heic|webp)$/i' %}
         <div class='text-center'>
-          <img class='thumb img-thumbnail rounded' class='text-break' src='app/download.php?f={{ thumb_name|e('url') }}&amp;storage={{ upload.storage }}&amp;name={{ upload.real_name|e('url') }}{% if accessKey %}&amp;access_key={{ accessKey|e('url') }}{% endif %}' alt='thumbnail' />
+          {% if ext matches '/^(tif|tiff)$/i' %}
+            <span class='icon-overlay eye-overlay d-inline-block' data-action='plot-upload-data' data-uploadid='{{ upload.id }}' title='{{ 'Inspect microscopy metadata'|trans }}'>
+              <img class='thumb img-thumbnail rounded text-break' src='app/download.php?f={{ thumb_name|e('url') }}&amp;storage={{ upload.storage }}&amp;name={{ upload.real_name|e('url') }}{% if accessKey %}&amp;access_key={{ accessKey|e('url') }}{% endif %}' alt='thumbnail' />
+            </span>
+          {% else %}
+            <img class='thumb img-thumbnail rounded' class='text-break' src='app/download.php?f={{ thumb_name|e('url') }}&amp;storage={{ upload.storage }}&amp;name={{ upload.real_name|e('url') }}{% if accessKey %}&amp;access_key={{ accessKey|e('url') }}{% endif %}' alt='thumbnail' />
+          {% endif %}
         </div>
       {% else %}
         <i class='fas {{ ext2icon(ext) }} thumb rounded mx-auto d-block text-center'></i>

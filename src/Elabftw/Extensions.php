@@ -116,6 +116,7 @@ final class Extensions
     public const array INSTRUMENT = array(
         'brml',
         'bmrl',
+        'eva',
         'xrdml',
         'ras',
         'uxd',

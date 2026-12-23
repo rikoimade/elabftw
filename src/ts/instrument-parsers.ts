@@ -25,6 +25,7 @@ export interface InstrumentMetadata {
   sampleName: string | null;
   instrument: string | null;
   wavelengthAngstrom: number | null;
+  previewUrl?: string | null;
   entries: MetadataEntry[];
 }
 
@@ -43,6 +44,7 @@ const MAX_DECOMPRESSED_BYTES = 25 * 1024 * 1024; // 25 MiB guard against zip bom
 const NATIVE_INSTRUMENT_EXTS = new Set([
   'brml',
   'bmrl',
+  'eva',
   'xrdml',
   'ras',
   'uxd',
@@ -52,6 +54,8 @@ const NATIVE_INSTRUMENT_EXTS = new Set([
   'vms',
   'opj',
   'opju',
+  'tif',
+  'tiff',
 ]);
 
 export function isNativeInstrumentExtension(ext: string): boolean {
@@ -208,8 +212,11 @@ async function readZipXmlEntries(
   let totalInflated = 0;
 
   for (const rec of records) {
-    if (!rec.name.toLowerCase().endsWith('.xml')) continue;
-    if (includePredicate && !includePredicate(rec.name)) continue;
+    if (includePredicate) {
+      if (!includePredicate(rec.name)) continue;
+    } else if (!rec.name.toLowerCase().endsWith('.xml')) {
+      continue;
+    }
     if (rec.uncompSize > MAX_DECOMPRESSED_BYTES) continue;
     const lh = rec.localHeaderOffset;
     if (lh + 30 > bytes.length || view.getUint32(lh, true) !== 0x04034b50) continue;
@@ -1466,7 +1473,489 @@ async function parseOriginOpju(
 }
 
 /**
- * Unified entry point for parsing native instrument files (.brml/.bmrl, .opj/.opju, .xrdml, .ras, .uxd, .jdx/.dx, .vms)
+ * Parse Bruker DIFFRAC.EVA (.eva) ZIP+XML project files.
+ * Extracts instrument/scan metadata and all <MeasuredY> XRD scan curves.
+ */
+async function parseBrukerEva(
+  buffer: ArrayBuffer,
+  filename: string,
+  fileId: string,
+  colorOffset: number,
+): Promise<InstrumentParseResult> {
+  const bytes = new Uint8Array(buffer);
+  let xmlText: string;
+
+  // Most .eva files are ZIP containers holding a single XML entry named *.eva
+  if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) {
+    const entriesMap = await readZipXmlEntries(buffer, name => {
+      const lower = name.toLowerCase();
+      return lower.endsWith('.eva') || lower.endsWith('.xml');
+    });
+    xmlText = [...entriesMap.values()][0] ?? '';
+  } else {
+    xmlText = decodeText(buffer);
+  }
+
+  if (!xmlText.trim()) {
+    throw new Error(`No XML payload found inside "${filename}".`);
+  }
+
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  if (doc.querySelector('parsererror')) {
+    throw new Error(`Invalid XML structure inside "${filename}".`);
+  }
+
+  const cleanEvaStr = (val: string | null): string | null => {
+    if (!val) return null;
+    const trimmed = val.trim();
+    if (!trimmed || trimmed === '`´' || trimmed === '9999') return null;
+    return trimmed;
+  };
+
+  const directChildText = (parent: Element, tagName: string): string | null => {
+    for (const child of Array.from(parent.children)) {
+      if (child.localName === tagName) {
+        return cleanEvaStr(child.textContent);
+      }
+    }
+    return null;
+  };
+
+  const userName = cleanEvaStr(findTagTextIgnoreNs(doc, ['UserName']));
+  const workstation = cleanEvaStr(findTagTextIgnoreNs(doc, ['UserDomainName']));
+  const pluginName = cleanEvaStr(findTagTextIgnoreNs(doc, ['PluginName']));
+  const pluginVer = cleanEvaStr(findTagTextIgnoreNs(doc, ['PluginVersion']));
+  const creationDate = cleanEvaStr(findTagTextIgnoreNs(doc, ['CreationDate']));
+
+  const entries: MetadataEntry[] = [];
+  const datasets: ParsedDataset[] = [];
+  let wavelength: number | null = null;
+  let primarySample: string | null = null;
+
+  const measuredYNodes = Array.from(doc.getElementsByTagName('*')).filter(el => el.localName === 'MeasuredY');
+
+  for (let i = 0; i < measuredYNodes.length; i++) {
+    const yNode = measuredYNodes[i];
+    const parent = yNode.parentElement;
+    if (!parent) continue;
+
+    const rawY = yNode.textContent?.trim() ?? '';
+    const ys = rawY.split(/[\s,]+/).map(Number).filter(n => Number.isFinite(n));
+    if (ys.length < 2) continue;
+
+    const startStr = directChildText(parent, 'Start') ?? directChildText(parent, 'TwoTheta');
+    const stepStr = directChildText(parent, 'StepSize');
+    const start = startStr ? Number.parseFloat(startStr) : 0;
+    const step = stepStr ? Number.parseFloat(stepStr) : 0.02;
+
+    const rows: number[][] = [];
+    for (let k = 0; k < ys.length; k++) {
+      rows.push([start + k * step, ys[k]]);
+    }
+
+    const scanSample = directChildText(parent, 'SampleNameScan');
+    const sourceFile = directChildText(parent, 'FileName');
+    const scanName = sourceFile
+      ? sourceFile.replace(/\.[^.]+$/, '')
+      : (scanSample || `${filename.replace(/\.[^.]+$/, '')}${measuredYNodes.length > 1 ? ` #${i + 1}` : ''}`);
+
+    datasets.push({
+      id: `${fileId}_eva_${i + 1}`,
+      name: scanName,
+      columns: ['2θ (°)', 'Intensity (counts)'],
+      rows,
+      xCol: 0,
+      yCol: 1,
+      visible: true,
+      color: SERIES_PALETTE[(colorOffset + i) % SERIES_PALETTE.length],
+    });
+
+    if (i === 0) {
+      primarySample = scanSample;
+      const ka1 = directChildText(parent, 'KA1') ?? directChildText(parent, 'KAActual');
+      const ka2 = directChildText(parent, 'KA2');
+      const kb = directChildText(parent, 'KB');
+      if (ka1 && Number.isFinite(Number(ka1))) wavelength = Number.parseFloat(ka1);
+
+      const kv = directChildText(parent, 'GeneratorkV');
+      const ma = directChildText(parent, 'GeneratormA');
+      const det = directChildText(parent, 'Detector');
+      const detOpen = directChildText(parent, 'DetectorOpeningAngle');
+      const divSlit = directChildText(parent, 'DivergenceSlit');
+      const tStep = directChildText(parent, 'TimePerStep');
+      const tPixel = directChildText(parent, 'TimePerStepPerPixel');
+
+      pushMeta(entries, 'Sample', scanSample);
+      pushMeta(entries, 'Sample position', directChildText(parent, 'SamplePosition'));
+      pushMeta(entries, 'Source scan file', sourceFile);
+      pushMeta(entries, 'Software', [pluginName, pluginVer].filter(Boolean).join(' '));
+      pushMeta(entries, 'Workstation / User', [workstation, userName].filter(Boolean).join(' · '));
+      pushMeta(entries, 'Created', creationDate);
+      pushMeta(entries, 'Anode', directChildText(parent, 'Anode'));
+      if (wavelength !== null) {
+        const wlParts = [`Kα1 ${wavelength.toFixed(5)} Å`];
+        if (ka2 && Number.isFinite(Number(ka2))) wlParts.push(`Kα2 ${Number(ka2).toFixed(5)} Å`);
+        if (kb && Number.isFinite(Number(kb))) wlParts.push(`Kβ ${Number(kb).toFixed(5)} Å`);
+        pushMeta(entries, 'Wavelength (λ)', wlParts.join(' · '));
+      }
+      pushMeta(entries, 'Kβ filter', directChildText(parent, 'KbFilter'));
+      if (kv || ma) {
+        pushMeta(entries, 'Generator', [kv ? `${kv} kV` : '', ma ? `${ma} mA` : ''].filter(Boolean).join(' / '));
+      }
+      pushMeta(entries, 'Geometry', directChildText(parent, 'Setting'));
+      pushMeta(
+        entries,
+        'Detector',
+        [det, detOpen && Number.isFinite(Number(detOpen)) ? `opening ${Number(detOpen).toFixed(2)}°` : ''].filter(Boolean).join(' · '),
+      );
+      if (divSlit && Number.isFinite(Number(divSlit)) && Number(divSlit) < 9000) {
+        pushMeta(entries, 'Divergence slit', `${divSlit} mm`);
+      }
+      pushMeta(entries, 'Scan type', directChildText(parent, 'ScanType'));
+      pushMeta(entries, 'Scan mode', directChildText(parent, 'ScanMode'));
+      pushMeta(entries, '2θ range', `${rows[0][0].toFixed(3)}° – ${rows[rows.length - 1][0].toFixed(3)}°`);
+      pushMeta(entries, 'Step size', `${step.toFixed(5)}°`);
+      if (tStep) {
+        pushMeta(entries, 'Time / step', `${tStep} s${tPixel ? ` (${tPixel} s/px)` : ''}`);
+      }
+      pushMeta(entries, 'Data points', String(rows.length));
+    }
+  }
+
+  if (measuredYNodes.length > 1) {
+    pushMeta(entries, 'Scans in EVA', String(datasets.length));
+  }
+
+  return {
+    datasets,
+    metadata: {
+      fileId,
+      filename,
+      format: 'Bruker DIFFRAC.EVA (.eva)',
+      technique: 'X-Ray Diffraction (XRD)',
+      sampleName: primarySample,
+      instrument: 'Bruker DIFFRAC.EVA',
+      wavelengthAngstrom: wavelength,
+      entries,
+    },
+    suggestedPreset: 'xrd',
+    wavelengthAngstrom: wavelength,
+    xLabel: '2θ (°)',
+    yLabel: 'Intensity (counts)',
+  };
+}
+
+function formatPhysicalMeters(meters: number): string {
+  const abs = Math.abs(meters);
+  if (abs === 0) return '0';
+  if (abs < 1e-9) return `${(meters * 1e10).toFixed(3)} Å`;
+  if (abs < 1e-6) return `${(meters * 1e9).toFixed(3)} nm`;
+  if (abs < 1e-3) return `${(meters * 1e6).toFixed(2)} µm`;
+  if (abs < 1) return `${(meters * 1e3).toFixed(2)} mm`;
+  return `${meters.toFixed(3)} m`;
+}
+
+/**
+ * Parse scientific microscopy TIFF metadata (Thermo Fisher / FEI Velox TEM/STEM tag 34683,
+ * FEI Helios/Quanta/Nova SEM INI tag 34682, ZEISS SmartSEM tag 34118, and standard TIFF tags).
+ */
+function parseMicroscopyTiff(
+  buffer: ArrayBuffer,
+  filename: string,
+  fileId: string,
+): InstrumentParseResult {
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 8) {
+    throw new Error(`"${filename}" is too small to be a valid TIFF file.`);
+  }
+
+  const endianMarker = String.fromCharCode(bytes[0], bytes[1]);
+  if (endianMarker !== 'II' && endianMarker !== 'MM') {
+    throw new Error(`"${filename}" is not a valid TIFF file.`);
+  }
+  const le = endianMarker === 'II';
+  const magic = view.getUint16(2, le);
+  if (magic !== 42) {
+    throw new Error(`Unsupported TIFF variant (magic=${magic}).`);
+  }
+
+  const typeSizes: Record<number, number> = {
+    1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8,
+  };
+
+  const tagValues = new Map<number, { type: number; count: number; rawInt: number; text: string | null }>();
+  let ifdOffset = view.getUint32(4, le);
+  let ifdGuard = 0;
+
+  while (ifdOffset > 0 && ifdOffset + 2 <= bytes.length && ifdGuard < 4) {
+    const count = view.getUint16(ifdOffset, le);
+    let entryPos = ifdOffset + 2;
+
+    for (let i = 0; i < count && entryPos + 12 <= bytes.length; i++) {
+      const tag = view.getUint16(entryPos, le);
+      const type = view.getUint16(entryPos + 2, le);
+      const valCount = view.getUint32(entryPos + 4, le);
+      const valOffset = view.getUint32(entryPos + 8, le);
+      const byteLen = (typeSizes[type] ?? 1) * valCount;
+
+      if (!tagValues.has(tag)) {
+        let rawInt = valOffset;
+        if (type === 3 && valCount === 1) {
+          rawInt = view.getUint16(entryPos + 8, le);
+        }
+        let text: string | null = null;
+        if ((type === 2 || type === 1 || type === 7) && byteLen > 4 && valOffset + byteLen <= bytes.length && byteLen <= 2 * 1024 * 1024) {
+          text = new TextDecoder('utf-8', { fatal: false })
+            .decode(bytes.subarray(valOffset, valOffset + byteLen))
+            .replace(/\0+$/g, '')
+            .trim();
+        }
+        tagValues.set(tag, { type, count: valCount, rawInt, text });
+      }
+      entryPos += 12;
+    }
+
+    ifdOffset = entryPos + 4 <= bytes.length ? view.getUint32(entryPos, le) : 0;
+    ifdGuard += 1;
+  }
+
+  const entries: MetadataEntry[] = [];
+  const imgW = tagValues.get(256)?.rawInt ?? null;
+  const imgH = tagValues.get(257)?.rawInt ?? null;
+
+  let formatLabel = 'Scientific TIFF';
+  let technique = 'Microscopy (TIFF)';
+  let instrumentLabel: string | null = null;
+
+  // Parse FEI / Thermo Fisher INI tag 34682
+  const feiIniText = tagValues.get(34682)?.text ?? null;
+  const feiIni = new Map<string, string>();
+  if (feiIniText) {
+    let section = '';
+    for (const rawLine of feiIniText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith('[') && line.endsWith(']')) {
+        section = line.slice(1, -1).trim();
+        continue;
+      }
+      const eq = line.indexOf('=');
+      if (eq > 0) {
+        const k = line.slice(0, eq).trim();
+        const v = line.slice(eq + 1).trim();
+        if (v) {
+          feiIni.set(`${section}.${k}`, v);
+          if (!feiIni.has(k)) feiIni.set(k, v);
+        }
+      }
+    }
+  }
+
+  // 1. Thermo Fisher / FEI Velox XML (Tag 34683)
+  const veloxXml = tagValues.get(34683)?.text ?? null;
+  if (veloxXml && veloxXml.includes('<Metadata')) {
+    const doc = new DOMParser().parseFromString(veloxXml, 'application/xml');
+    if (!doc.querySelector('parsererror')) {
+      formatLabel = 'Thermo Fisher / FEI Velox (TEM/STEM TIFF)';
+      const opMode = findTagTextIgnoreNs(doc, ['OperatingMode']);
+      technique = opMode ? `${opMode} Microscopy` : 'TEM / STEM Microscopy';
+
+      const mfg = findTagTextIgnoreNs(doc, ['Manufacturer']);
+      const model = findTagTextIgnoreNs(doc, ['InstrumentModel', 'InstrumentClass']);
+      const instId = findTagTextIgnoreNs(doc, ['InstrumentID']);
+      const sw = findTagTextIgnoreNs(doc, ['ApplicationSoftware']);
+      const swVer = findTagTextIgnoreNs(doc, ['ApplicationSoftwareVersion']);
+      instrumentLabel = [mfg, model].filter(Boolean).join(' · ') || 'Thermo Fisher TEM';
+
+      pushMeta(entries, 'Instrument', [instrumentLabel, instId ? `#${instId}` : ''].filter(Boolean).join(' '));
+      pushMeta(entries, 'Software', [sw, swVer].filter(Boolean).join(' '));
+      const acqTime = findTagTextIgnoreNs(doc, ['AcquisitionStartDatetime']);
+      if (acqTime) pushMeta(entries, 'Acquired', acqTime.replace('T', ' ').replace(/\.000Z$/, ' UTC'));
+
+      const probeMode = findTagTextIgnoreNs(doc, ['ProbeMode']);
+      const objMode = findTagTextIgnoreNs(doc, ['ObjectiveLensMode']);
+      const projMode = findTagTextIgnoreNs(doc, ['ProjectorMode']);
+      pushMeta(entries, 'Mode', [opMode, probeMode, objMode, projMode].filter(Boolean).join(' · '));
+      pushMeta(entries, 'Source', findTagTextIgnoreNs(doc, ['SourceType']));
+
+      const hvStr = findTagTextIgnoreNs(doc, ['AccelerationVoltage']);
+      if (hvStr && Number.isFinite(Number(hvStr))) {
+        const kv = Number(hvStr) >= 1000 ? Number(hvStr) / 1000 : Number(hvStr);
+        pushMeta(entries, 'Accelerating voltage', `${kv.toFixed(kv % 1 === 0 ? 0 : 1)} kV`);
+      }
+      const extV = findTagTextIgnoreNs(doc, ['ExtractorVoltage']);
+      if (extV && Number.isFinite(Number(extV))) {
+        pushMeta(entries, 'Extractor / Spot / Gun', `${Number(extV).toFixed(0)} V · Spot ${findTagTextIgnoreNs(doc, ['SpotIndex']) ?? '?'} · Gun ${findTagTextIgnoreNs(doc, ['GunLensSetting']) ?? '?'}`);
+      }
+      const currStr = findTagTextIgnoreNs(doc, ['LastMeasuredScreenCurrent', 'ScreenCurrent']);
+      if (currStr && Number.isFinite(Number(currStr)) && Number(currStr) > 0) {
+        const pa = Number(currStr) * 1e12;
+        pushMeta(entries, 'Screen current', pa >= 1000 ? `${(pa / 1000).toFixed(2)} nA` : `${pa.toFixed(1)} pA`);
+      }
+
+      // CustomProperties (e.g. StemMagnification)
+      let stemMag: string | null = null;
+      const customProps = doc.getElementsByTagName('*');
+      for (let i = 0; i < customProps.length; i++) {
+        const el = customProps[i];
+        if (el.localName === 'CustomProperty' && el.getAttribute('name') === 'StemMagnification') {
+          const v = Number(el.getAttribute('value'));
+          if (Number.isFinite(v) && v > 0) {
+            stemMag = v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)} kx` : `${v.toFixed(0)}×`;
+          }
+        }
+      }
+      pushMeta(entries, 'Magnification', stemMag);
+
+      if (imgW && imgH) pushMeta(entries, 'Image size', `${imgW} × ${imgH} px`);
+      const pxW = Number.parseFloat(feiIni.get('Scan.PixelWidth') ?? feiIni.get('PixelWidth') ?? '');
+      if (Number.isFinite(pxW) && pxW > 0) {
+        pushMeta(entries, 'Pixel size', `${formatPhysicalMeters(pxW)} / px`);
+      }
+
+      const fovEl = Array.from(doc.getElementsByTagName('*')).find(el => el.localName === 'FullScanFieldOfView');
+      const fovX = Number.parseFloat(fovEl?.querySelector('X')?.textContent ?? '');
+      const fovY = Number.parseFloat(fovEl?.querySelector('Y')?.textContent ?? '');
+      if (Number.isFinite(fovX) && fovX > 0) {
+        pushMeta(entries, 'Field of view', `${formatPhysicalMeters(fovX)} × ${formatPhysicalMeters(Number.isFinite(fovY) ? fovY : fovX)}`);
+      }
+
+      const conv = Number.parseFloat(findTagTextIgnoreNs(doc, ['BeamConvergence']) ?? '');
+      if (Number.isFinite(conv) && conv > 0) {
+        pushMeta(entries, 'Convergence angle', `${(conv * 1000).toFixed(2)} mrad`);
+      }
+      const camLen = Number.parseFloat(findTagTextIgnoreNs(doc, ['CameraLength']) ?? '');
+      if (Number.isFinite(camLen) && camLen > 0) {
+        pushMeta(entries, 'Camera length', `${(camLen * 1000).toFixed(1)} mm`);
+      }
+      const defocus = Number.parseFloat(findTagTextIgnoreNs(doc, ['Defocus', 'STEMFocus']) ?? '');
+      if (Number.isFinite(defocus) && defocus !== 0) {
+        pushMeta(entries, 'Defocus', formatPhysicalMeters(defocus));
+      }
+      const dwell = Number.parseFloat(findTagTextIgnoreNs(doc, ['DwellTime']) ?? '');
+      const frameT = Number.parseFloat(findTagTextIgnoreNs(doc, ['FrameTime']) ?? '');
+      if (Number.isFinite(dwell) && dwell > 0) {
+        pushMeta(
+          entries,
+          'Dwell / Frame time',
+          `${(dwell * 1e6).toFixed(2)} µs${Number.isFinite(frameT) && frameT > 0 ? ` · ${frameT.toFixed(2)} s` : ''}`,
+        );
+      }
+
+      // Active apertures (exclude Type="None")
+      const apertureLabels: string[] = [];
+      for (const ap of Array.from(doc.getElementsByTagName('*')).filter(el => el.localName === 'Aperture')) {
+        const type = ap.querySelector('Type')?.textContent?.trim() ?? '';
+        const name = ap.querySelector('Name')?.textContent?.trim() ?? '';
+        const diam = Number.parseFloat(ap.querySelector('Diameter')?.textContent ?? '');
+        if (name && type && type !== 'None' && Number.isFinite(diam) && diam > 0) {
+          apertureLabels.push(`${name}: ${(diam * 1e6).toFixed(0)} µm`);
+        }
+      }
+      if (apertureLabels.length > 0) pushMeta(entries, 'Apertures', apertureLabels.join(' · '));
+
+      // Active inserted scanning detectors
+      const detLabels: string[] = [];
+      for (const det of Array.from(doc.getElementsByTagName('*')).filter(el => el.localName === 'ScanningDetector')) {
+        const inserted = det.querySelector('Inserted')?.textContent?.trim() === 'true';
+        const enabled = det.querySelector('Enabled')?.textContent?.trim() === 'true';
+        const name = det.querySelector('DetectorName')?.textContent?.trim() ?? '';
+        if (inserted && enabled && name) {
+          const b = Number.parseFloat(det.querySelector('CollectionAngleRange Begin')?.textContent ?? '');
+          const e = Number.parseFloat(det.querySelector('CollectionAngleRange End')?.textContent ?? '');
+          const range = Number.isFinite(b) && Number.isFinite(e) && e > 0
+            ? ` (${(b * 1000).toFixed(0)}–${(e * 1000).toFixed(1)} mrad)`
+            : '';
+          detLabels.push(`${name}${range}`);
+        }
+      }
+      if (detLabels.length > 0) pushMeta(entries, 'Active detectors', detLabels.join(', '));
+
+      // Stage & holder
+      pushMeta(entries, 'Holder', findTagTextIgnoreNs(doc, ['HolderType']));
+      const stageEl = Array.from(doc.getElementsByTagName('*')).find(el => el.localName === 'StagePosition');
+      if (stageEl) {
+        const sx = Number.parseFloat(stageEl.querySelector(':scope > X')?.textContent ?? '');
+        const sy = Number.parseFloat(stageEl.querySelector(':scope > Y')?.textContent ?? '');
+        const sz = Number.parseFloat(stageEl.querySelector(':scope > Z')?.textContent ?? '');
+        const alpha = Number.parseFloat(stageEl.querySelector('Tilt > Alpha')?.textContent ?? '');
+        const beta = Number.parseFloat(stageEl.querySelector('Tilt > Beta')?.textContent ?? '');
+        if (Number.isFinite(sx) && Number.isFinite(sy)) {
+          pushMeta(entries, 'Stage (X, Y, Z)', `${(sx * 1e6).toFixed(1)}, ${(sy * 1e6).toFixed(1)}${Number.isFinite(sz) ? `, ${(sz * 1e6).toFixed(1)}` : ''} µm`);
+        }
+        if (Number.isFinite(alpha) && Number.isFinite(beta)) {
+          const toDeg = (rad: number): number => (rad * 180) / Math.PI;
+          pushMeta(entries, 'Stage tilt (α, β)', `${toDeg(alpha).toFixed(2)}°, ${toDeg(beta).toFixed(2)}°`);
+        }
+      }
+    }
+  } else if (feiIni.size > 0) {
+    // 2. FEI / Thermo Fisher SEM/FIB INI (Tag 34682)
+    formatLabel = 'FEI / Thermo Fisher SEM (TIFF)';
+    technique = 'SEM / FIB Microscopy';
+    instrumentLabel = feiIni.get('System.SystemType') ?? 'FEI / Thermo Fisher SEM';
+    pushMeta(entries, 'Instrument', instrumentLabel);
+    pushMeta(entries, 'Date / Time', [feiIni.get('User.Date'), feiIni.get('User.Time')].filter(Boolean).join(' '));
+    pushMeta(entries, 'User', feiIni.get('User.User'));
+    const hv = Number.parseFloat(feiIni.get('Beam.HV') ?? feiIni.get('EBeam.HV') ?? '');
+    if (Number.isFinite(hv) && hv > 0) pushMeta(entries, 'Accelerating voltage', `${(hv / 1000).toFixed(2)} kV`);
+    const wd = Number.parseFloat(feiIni.get('EBeam.WD') ?? feiIni.get('Beam.WD') ?? '');
+    if (Number.isFinite(wd) && wd > 0) pushMeta(entries, 'Working distance', `${(wd * 1000).toFixed(2)} mm`);
+    const hfw = Number.parseFloat(feiIni.get('EBeam.HFW') ?? feiIni.get('Scan.HorFieldsize') ?? '');
+    if (Number.isFinite(hfw) && hfw > 0) pushMeta(entries, 'Horizontal FOV', formatPhysicalMeters(hfw));
+    const pxW = Number.parseFloat(feiIni.get('Scan.PixelWidth') ?? feiIni.get('PixelWidth') ?? '');
+    if (Number.isFinite(pxW) && pxW > 0) pushMeta(entries, 'Pixel size', `${formatPhysicalMeters(pxW)} / px`);
+    pushMeta(entries, 'Detector', feiIni.get('Detectors.Name') ?? feiIni.get('Det'));
+    if (imgW && imgH) pushMeta(entries, 'Image size', `${imgW} × ${imgH} px`);
+  } else if (tagValues.has(34118) && tagValues.get(34118)?.text) {
+    // 3. ZEISS SmartSEM (Tag 34118)
+    formatLabel = 'ZEISS SmartSEM (TIFF)';
+    technique = 'SEM Microscopy';
+    instrumentLabel = 'ZEISS SEM';
+    const zeissText = tagValues.get(34118)?.text ?? '';
+    const pickZeiss = (label: string): string | null => {
+      const m = zeissText.match(new RegExp(`${label}\\s*=\\s*([^\\r\\n]+)`, 'i'));
+      return m?.[1]?.trim() ?? null;
+    };
+    pushMeta(entries, 'Instrument', pickZeiss('SV_SERIAL_NUMBER') ?? 'ZEISS SEM');
+    pushMeta(entries, 'EHT', pickZeiss('EHT'));
+    pushMeta(entries, 'Magnification', pickZeiss('Mag'));
+    pushMeta(entries, 'Working distance', pickZeiss('WD'));
+    pushMeta(entries, 'Detector', pickZeiss('Signal A'));
+    pushMeta(entries, 'Pixel size', pickZeiss('Image Pixel Size'));
+    pushMeta(entries, 'Date', pickZeiss('Date'));
+    if (imgW && imgH) pushMeta(entries, 'Image size', `${imgW} × ${imgH} px`);
+  } else {
+    // 4. Generic TIFF metadata fallback
+    if (imgW && imgH) pushMeta(entries, 'Image size', `${imgW} × ${imgH} px`);
+    pushMeta(entries, 'Make', tagValues.get(271)?.text);
+    pushMeta(entries, 'Model', tagValues.get(272)?.text);
+    pushMeta(entries, 'Software', tagValues.get(305)?.text);
+    pushMeta(entries, 'Timestamp', tagValues.get(306)?.text);
+    pushMeta(entries, 'Description', tagValues.get(270)?.text?.slice(0, 300));
+  }
+
+  return {
+    datasets: [],
+    metadata: {
+      fileId,
+      filename,
+      format: formatLabel,
+      technique,
+      sampleName: filename.replace(/\.[^.]+$/, ''),
+      instrument: instrumentLabel,
+      wavelengthAngstrom: null,
+      entries,
+    },
+    suggestedPreset: 'generic',
+    wavelengthAngstrom: null,
+  };
+}
+
+/**
+ * Unified entry point for parsing native instrument files
+ * (.brml/.bmrl, .eva, .opj/.opju, .tif/.tiff, .xrdml, .ras, .uxd, .jdx/.dx, .vms)
  * and standard tabular XY files (.csv, .tsv, .xy, .xye, .dat, .txt, .asc).
  */
 export async function parseInstrumentFile(
@@ -1479,6 +1968,12 @@ export async function parseInstrumentFile(
 
   if (ext === 'brml' || ext === 'bmrl') {
     return parseBrml(buffer, filename, fileId, colorOffset);
+  }
+  if (ext === 'eva') {
+    return parseBrukerEva(buffer, filename, fileId, colorOffset);
+  }
+  if (ext === 'tif' || ext === 'tiff') {
+    return parseMicroscopyTiff(buffer, filename, fileId);
   }
   if (ext === 'opj') {
     return parseOriginOpj(buffer, filename, fileId, colorOffset);
