@@ -54,6 +54,10 @@ const uploadGroupsEndpoint = `${entity.type}/${entity.id}/upload_groups`;
 async function reloadUploads(elementIds: string[] = ['uploadsDiv']): Promise<void> {
   await reloadElements(elementIds);
   adjustHiddenState();
+  if (document.getElementById('entity-data-plotter-mount')) {
+    const mod = await import(/* webpackChunkName: 'data-plotter' */ './data-plotter');
+    mod.mountDataPlotter();
+  }
 }
 
 function processNewFilename(event, original: HTMLElement, parent: HTMLElement): void {
@@ -264,9 +268,13 @@ on('reset-3dmol-view', (el: HTMLElement) => {
 });
 
 // OPEN INLINE CHARACTERIZATION DATA PLOTTER FOR AN ATTACHMENT
-on('plot-upload-data', (el: HTMLElement) => {
+on('plot-upload-data', async (el: HTMLElement) => {
   const uploadId = Number.parseInt(el.dataset.uploadid ?? '0', 10);
   if (!Number.isFinite(uploadId) || uploadId <= 0) return;
+  if (document.getElementById('entity-data-plotter-mount')) {
+    const mod = await import(/* webpackChunkName: 'data-plotter' */ './data-plotter');
+    mod.mountDataPlotter();
+  }
   const details = document.getElementById('entity-data-plotter-details') as HTMLDetailsElement | null;
   if (details) {
     details.open = true;

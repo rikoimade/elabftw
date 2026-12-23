@@ -112,6 +112,21 @@ final class Extensions
         'xyz',
     );
 
+    // Native scientific instrument formats parsed in-browser (metadata + XY curves)
+    public const array INSTRUMENT = array(
+        'brml',
+        'bmrl',
+        'xrdml',
+        'ras',
+        'uxd',
+        'xye',
+        'jdx',
+        'dx',
+        'vms',
+        'opj',
+        'opju',
+    );
+
     public const array PRESENTATION = array(
         'ppt',
         'pptx',
@@ -179,6 +194,9 @@ final class Extensions
         }
         if (in_array($ext, self::SPREADSHEET, true)) {
             return 'fa-file-excel';
+        }
+        if (in_array($ext, self::INSTRUMENT, true)) {
+            return 'fa-wave-square';
         }
         if (in_array($ext, self::IMAGE, true)) {
             return 'fa-file-image';

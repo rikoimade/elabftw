@@ -793,7 +793,8 @@
             {/if}
           </div>
 
-          <div class='d-flex title flex-nowrap my-2'>
+          <div class='d-flex title flex-nowrap align-items-baseline my-2'>
+            <span class='entity-id-badge mr-2 text-nowrap' title={t('ID')}>#{entity.id}</span>
             {#if entity.custom_id}
               <span class='color-medium mr-1 text-nowrap' title={t('Custom ID')}>
                 {entity.custom_id}

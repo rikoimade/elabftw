@@ -13,6 +13,18 @@
   margin-bottom: 5px;
 }
 
+.entity-id-badge {
+  background: var(--superlight);
+  border: 1px solid var(--firstlevel);
+  border-radius: 4px;
+  color: var(--medium);
+  font-family: monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 1px 5px;
+}
+
 .crystal-meta-card {
   background: var(--superlight);
   border: 1px solid var(--firstlevel);
@@ -265,6 +277,69 @@
   font-size: 0.84rem;
   padding: 16px;
   text-align: center;
+}
+
+.mat-inst-meta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mat-inst-meta-card {
+  background: var(--white);
+  border: 1px solid var(--firstlevel);
+  border-left: 3px solid var(--primary);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.mat-inst-meta-head {
+  align-items: center;
+  background: var(--superlight);
+  border-bottom: 1px solid var(--firstlevel);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  gap: 6px;
+  justify-content: space-between;
+  padding: 5px 9px;
+}
+
+.mat-inst-badge {
+  background: color-mix(in srgb, var(--primary) 14%, var(--white));
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--firstlevel));
+  border-radius: 999px;
+  color: var(--primary);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 1px 7px;
+}
+
+.mat-inst-meta-grid {
+  display: grid;
+  gap: 6px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+  padding: 8px 10px;
+}
+
+.mat-inst-meta-cell {
+  min-width: 0;
+
+  dt {
+    color: var(--medium);
+    font-size: 0.69rem;
+    font-weight: 700;
+    line-height: 1.2;
+    text-transform: uppercase;
+  }
+
+  dd {
+    color: var(--strongest);
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin: 1px 0 0;
+    overflow-wrap: anywhere;
+  }
 }
 
 // Materials Workbench

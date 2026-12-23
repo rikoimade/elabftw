@@ -19,6 +19,10 @@
     type DetectedPeak,
     type ParsedDataset,
   } from '../data-plotter-utils';
+  import {
+    parseInstrumentFile,
+    type InstrumentMetadata,
+  } from '../instrument-parsers';
 
   let {
     attachedFiles = [],
@@ -40,6 +44,7 @@
   const PLOT_H = VB_H - PAD_T - PAD_B;
 
   let datasets = $state<ParsedDataset[]>([]);
+  let metadataList = $state<InstrumentMetadata[]>([]);
   let loadedUrls = $state<Record<string, boolean>>({});
   let loadingUrl = $state<string | null>(null);
   let errorMessage = $state('');
@@ -54,6 +59,7 @@
   let showPeaks = $state(true);
   let peakProminence = $state(0.08);
   let xrdAnode = $state('CuKa');
+  let detectedLambda = $state<number | null>(null);
 
   let zoomRange = $state<[number, number] | null>(null);
   let dragStartX = $state<number | null>(null);
@@ -64,7 +70,11 @@
   let svgEl = $state<SVGSVGElement | null>(null);
 
   const activePreset = $derived(PLOT_PRESETS[presetId] ?? PLOT_PRESETS.generic);
-  const activeLambda = $derived(activePreset.isXrd ? (XRAY_WAVELENGTHS[xrdAnode]?.lambda ?? 1.54184) : null);
+  const activeLambda = $derived(
+    activePreset.isXrd
+      ? (detectedLambda ?? XRAY_WAVELENGTHS[xrdAnode]?.lambda ?? 1.54184)
+      : null,
+  );
 
   function applyPreset(nextId: string): void {
     presetId = nextId;
@@ -74,9 +84,36 @@
     reverseX = p.reverseX;
   }
 
+  async function ingestBuffer(buffer: ArrayBuffer, filename: string, fileId: string): Promise<void> {
+    const res = await parseInstrumentFile(buffer, filename, fileId, datasets.length);
+    if (datasets.length === 0) {
+      applyPreset(res.suggestedPreset);
+      if (res.xLabel) xAxisLabel = res.xLabel;
+      if (res.yLabel) yAxisLabel = res.yLabel;
+      // Multi-curve Origin / stacked files look much clearer normalized & vertically stacked.
+      if (res.datasets.length > 3) {
+        normMode = 'minmax';
+        waterfallOffset = 0.45;
+        showPeaks = false;
+      }
+    }
+    if (res.wavelengthAngstrom !== null) {
+      detectedLambda = res.wavelengthAngstrom;
+    }
+    if (res.datasets.length > 0) {
+      datasets = [...datasets, ...res.datasets];
+    }
+    if (res.metadata) {
+      metadataList = [...metadataList.filter(m => m.fileId !== fileId), res.metadata];
+    }
+    zoomRange = null;
+  }
+
   async function loadAttachedFile(file: AttachedPlotFile): Promise<void> {
+    const filePrefix = `upload_${file.id}`;
     if (loadedUrls[file.url]) {
-      datasets = datasets.filter(d => d.id !== `upload_${file.id}`);
+      datasets = datasets.filter(d => d.id !== filePrefix && !d.id.startsWith(`${filePrefix}_`));
+      metadataList = metadataList.filter(m => m.fileId !== filePrefix);
       const next = { ...loadedUrls };
       delete next[file.url];
       loadedUrls = next;
@@ -89,18 +126,11 @@
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status} loading ${file.name}`);
       }
-      const text = await resp.text();
-      const parsed = parseTabularText(text, file.name, datasets.length);
-      parsed.id = `upload_${file.id}`;
-      if (datasets.length === 0) {
-        const guessed = inferPreset(file.name, parsed.columns);
-        applyPreset(guessed);
-      }
-      datasets = [...datasets, parsed];
+      const buffer = await resp.arrayBuffer();
+      await ingestBuffer(buffer, file.name, filePrefix);
       loadedUrls = { ...loadedUrls, [file.url]: true };
-      zoomRange = null;
     } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'Failed to parse data file.';
+      errorMessage = err instanceof Error ? err.message : 'Failed to parse instrument/data file.';
     } finally {
       loadingUrl = null;
     }
@@ -112,18 +142,25 @@
     errorMessage = '';
     for (const file of Array.from(input.files)) {
       try {
-        const text = await file.text();
-        const parsed = parseTabularText(text, file.name, datasets.length);
-        if (datasets.length === 0) {
-          applyPreset(inferPreset(file.name, parsed.columns));
-        }
-        datasets = [...datasets, parsed];
-        zoomRange = null;
+        const buffer = await file.arrayBuffer();
+        const fileId = `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await ingestBuffer(buffer, file.name, fileId);
       } catch (err) {
         errorMessage = err instanceof Error ? err.message : `Could not parse ${file.name}`;
       }
     }
     input.value = '';
+  }
+
+  async function copyMetadataMarkdown(meta: InstrumentMetadata): Promise<void> {
+    const header = `**Instrument Metadata — ${meta.filename}** (${meta.format})\n\n| Parameter | Value |\n| --- | --- |`;
+    const rows = meta.entries.map(e => `| ${e.key} | ${e.value.replace(/\|/g, '\\|')} |`);
+    await navigator.clipboard.writeText(`${header}\n${rows.join('\n')}`);
+    notify.success('Instrument metadata table copied to clipboard.');
+  }
+
+  function removeMetadata(fileId: string): void {
+    metadataList = metadataList.filter(m => m.fileId !== fileId);
   }
 
   function handlePasteLoad(): void {
@@ -167,18 +204,26 @@
   }
 
   function removeDataset(id: string): void {
-    const removed = datasets.find(d => d.id === id);
     datasets = datasets.filter(d => d.id !== id);
-    if (removed && id.startsWith('upload_')) {
-      const numId = Number(id.replace('upload_', ''));
-      const matched = attachedFiles.find(f => f.id === numId);
-      if (matched) {
-        const next = { ...loadedUrls };
-        delete next[matched.url];
-        loadedUrls = next;
+    const match = id.match(/^upload_(\d+)/);
+    if (match) {
+      const prefix = `upload_${match[1]}`;
+      const stillPresent = datasets.some(d => d.id === prefix || d.id.startsWith(`${prefix}_`));
+      if (!stillPresent) {
+        const numId = Number(match[1]);
+        const matched = attachedFiles.find(f => f.id === numId);
+        if (matched) {
+          const next = { ...loadedUrls };
+          delete next[matched.url];
+          loadedUrls = next;
+        }
+        metadataList = metadataList.filter(m => m.fileId !== prefix);
       }
     }
-    if (datasets.length === 0) zoomRange = null;
+    if (datasets.length === 0) {
+      zoomRange = null;
+      detectedLambda = null;
+    }
   }
 
   function toggleSeries(id: string): void {
@@ -406,7 +451,7 @@
           disabled={loadingUrl === file.url}
           onclick={() => loadAttachedFile(file)}
         >
-          <i class='fas {loadedUrls[file.url] ? 'fa-check' : 'fa-chart-line'} fa-fw mr-1' aria-hidden='true'></i>{file.name}
+          <i class='fas {loadingUrl === file.url ? 'fa-spinner fa-spin' : (loadedUrls[file.url] ? 'fa-check' : 'fa-chart-line')} fa-fw mr-1' aria-hidden='true'></i>{file.name}
         </button>
       {/each}
     </div>
@@ -441,11 +486,14 @@
     {#if activePreset.isXrd}
       <label class='mat-plotter-field'>
         <span>Anode</span>
-        <select class='form-control form-control-sm' bind:value={xrdAnode}>
+        <select class='form-control form-control-sm' value={xrdAnode} onchange={(e) => { xrdAnode = (e.target as HTMLSelectElement).value; detectedLambda = null; }}>
           {#each Object.entries(XRAY_WAVELENGTHS) as [key, info] (key)}
             <option value={key}>{info.label}</option>
           {/each}
         </select>
+        {#if detectedLambda !== null}
+          <span class='badge badge-info' title='Wavelength read from instrument file'>λ = {detectedLambda.toFixed(5)} Å</span>
+        {/if}
       </label>
     {/if}
 
@@ -466,8 +514,8 @@
 
     {#if allowLocalUpload}
       <label class='btn btn-sm btn-secondary mb-0'>
-        <i class='fas fa-upload fa-fw mr-1' aria-hidden='true'></i>Load CSV/XY/DAT
-        <input type='file' accept='.csv,.tsv,.xy,.dat,.txt,.asc' multiple hidden onchange={handleLocalFiles} />
+        <i class='fas fa-upload fa-fw mr-1' aria-hidden='true'></i>Load Data / Instrument File
+        <input type='file' accept='.brml,.bmrl,.xrdml,.ras,.uxd,.xye,.jdx,.dx,.vms,.opj,.opju,.csv,.tsv,.xy,.dat,.txt,.asc' multiple hidden onchange={handleLocalFiles} />
       </label>
       <button type='button' class='btn btn-sm btn-secondary' onclick={() => { showPasteBox = !showPasteBox; }}>
         <i class='fas fa-paste fa-fw mr-1' aria-hidden='true'></i>Paste XY
@@ -509,6 +557,37 @@
 
   {#if errorMessage}
     <div class='alert alert-danger py-1 px-2 my-2 small'>{errorMessage}</div>
+  {/if}
+
+  {#if metadataList.length > 0}
+    <div class='mat-inst-meta-stack'>
+      {#each metadataList as meta (meta.fileId)}
+        <div class='mat-inst-meta-card'>
+          <div class='mat-inst-meta-head'>
+            <div>
+              <strong><i class='fas fa-microscope fa-fw mr-1' aria-hidden='true'></i>{meta.filename}</strong>
+              <span class='mat-inst-badge ml-1'>{meta.format}</span>
+            </div>
+            <div class='d-flex align-items-center' style='gap: 6px;'>
+              <button type='button' class='btn btn-xs btn-secondary' onclick={() => copyMetadataMarkdown(meta)}>
+                <i class='fas fa-copy fa-fw mr-1' aria-hidden='true'></i>Copy metadata
+              </button>
+              <button type='button' class='mat-series-remove' aria-label='Dismiss metadata' onclick={() => removeMetadata(meta.fileId)}>
+                <i class='fas fa-xmark' aria-hidden='true'></i>
+              </button>
+            </div>
+          </div>
+          <dl class='mat-inst-meta-grid mb-0'>
+            {#each meta.entries as item (`${meta.fileId}_${item.key}`)}
+              <div class='mat-inst-meta-cell'>
+                <dt>{item.key}</dt>
+                <dd>{item.value}</dd>
+              </div>
+            {/each}
+          </dl>
+        </div>
+      {/each}
+    </div>
   {/if}
 
   {#if datasets.length > 0}
@@ -696,11 +775,11 @@
         </div>
       </div>
     {/if}
-  {:else}
+  {:else if metadataList.length === 0}
     <div class='mat-plotter-empty'>
       {attachedFiles.length > 0
-        ? 'Select one or more attached data files above to plot and overlay spectra/curves.'
-        : 'Load a CSV, TSV, XY, or DAT file (or paste XY columns) to plot XRD, UV-Vis, Raman, FTIR, TGA/DSC, or I-V data.'}
+        ? 'Select one or more attached instrument or data files above to inspect metadata and plot curves.'
+        : 'Load a native instrument file (.brml, .opj, .xrdml, .ras, .uxd, .jdx, .vms) or tabular file (.csv, .tsv, .xy, .xye, .dat) to inspect metadata and plot spectra/diffractograms.'}
     </div>
   {/if}
 </div>

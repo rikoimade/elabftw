@@ -5,12 +5,26 @@
  * @license AGPL-3.0
  * @package elabftw
  */
-import { mount } from 'svelte';
+import { mount, unmount } from 'svelte';
 import DataPlotter from './components/DataPlotter.svelte';
 import type { AttachedPlotFile } from './data-plotter-utils';
 
-const mountEl = document.getElementById('entity-data-plotter-mount');
-if (mountEl) {
+let mountedPlotter: Record<string, unknown> | null = null;
+let mountedEl: HTMLElement | null = null;
+
+export function mountDataPlotter(): void {
+  const mountEl = document.getElementById('entity-data-plotter-mount');
+  if (!mountEl) {
+    return;
+  }
+  if (mountedEl === mountEl && mountEl.dataset.plotterMounted === '1') {
+    return;
+  }
+  if (mountedPlotter) {
+    void unmount(mountedPlotter);
+    mountedPlotter = null;
+  }
+
   let attachedFiles: AttachedPlotFile[] = [];
   try {
     const parsed: unknown = JSON.parse(mountEl.dataset.files ?? '[]');
@@ -21,7 +35,9 @@ if (mountEl) {
     attachedFiles = [];
   }
 
-  mount(DataPlotter, {
+  mountEl.dataset.plotterMounted = '1';
+  mountedEl = mountEl;
+  mountedPlotter = mount(DataPlotter, {
     target: mountEl,
     props: {
       attachedFiles,
@@ -30,3 +46,5 @@ if (mountEl) {
     },
   });
 }
+
+mountDataPlotter();

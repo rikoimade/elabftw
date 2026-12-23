@@ -72,14 +72,15 @@
 
     <div class='dropdown-divider'></div>
     {% endif %}
-    {# Preview #}
-    {% set isPreview = ext matches '/(txt|md|json)$/i' %}
-    <button type='button' class='dropdown-item' {% if not isPreview %}disabled{% endif %} data-action='toggle-modal' data-target='plainTextModal' data-uploadid='{{ upload.id }}' data-storage='{{ upload.storage }}' data-path='{{ upload.long_name|e('html_attr') }}' data-name='{{ upload.real_name|e('html_attr') }}' data-ext='{{ ext }}'><i class='fas fa-fw fa-eye mr-1'></i>{{ 'Preview'|trans }}</button>
-
-    {# Characterization Data Plotter #}
-    {% set isPlottable = ext matches '/^(csv|tsv|xy|dat|txt|asc)$/i' %}
+    {# Preview / Native Instrument Metadata Inspector #}
+    {% set isInstrument = ext in constant('Elabftw\\Elabftw\\Extensions::INSTRUMENT') %}
+    {% set isPlottable = isInstrument or ext matches '/^(csv|tsv|xy|dat|txt|asc)$/i' %}
     {% if isPlottable %}
-      <button type='button' class='dropdown-item' data-action='plot-upload-data' data-uploadid='{{ upload.id }}'><i class='fas fa-fw fa-chart-line mr-1'></i>{{ 'Plot XY data'|trans }}</button>
+      <button type='button' class='dropdown-item' data-action='plot-upload-data' data-uploadid='{{ upload.id }}'><i class='fas fa-fw fa-chart-line mr-1'></i>{{ isInstrument ? 'Inspect metadata & plot'|trans : 'Plot XY data'|trans }}</button>
+    {% endif %}
+    {% set isPreview = ext matches '/(txt|md|json)$/i' %}
+    {% if not isInstrument %}
+      <button type='button' class='dropdown-item' {% if not isPreview %}disabled{% endif %} data-action='toggle-modal' data-target='plainTextModal' data-uploadid='{{ upload.id }}' data-storage='{{ upload.storage }}' data-path='{{ upload.long_name|e('html_attr') }}' data-name='{{ upload.real_name|e('html_attr') }}' data-ext='{{ ext }}'><i class='fas fa-fw fa-eye mr-1'></i>{{ 'Preview'|trans }}</button>
     {% endif %}
 
     {% if not isGrid %}

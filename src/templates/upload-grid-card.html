@@ -107,6 +107,15 @@
         id='OVE_{{ upload.id }}'>
       </div>
 
+    {# NATIVE INSTRUMENT FILES (BRML, XRDML, RAS, UXD, XYE, JDX, VMS) #}
+    {% elseif ext in constant('Elabftw\\Elabftw\\Extensions::INSTRUMENT') %}
+      <span class='icon-overlay eye-overlay'
+        data-action='plot-upload-data'
+        data-uploadid='{{ upload.id }}'
+        title='{{ 'Inspect metadata & plot'|trans }}'>
+        <i class='fas fa-wave-square thumb rounded mx-auto d-block text-center' aria-hidden='true'></i>
+      </span>
+
     {# TEXT #}
     {% elseif ext matches '/(txt|md|json)$/i' %}
       <span class='icon-overlay eye-overlay'

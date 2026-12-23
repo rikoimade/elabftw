@@ -215,22 +215,24 @@
         </div>
       </form>
     {% endif %}
-  </div>
 
-  {# INLINE CHARACTERIZATION DATA PLOTTER (for attached CSV/TSV/XY/DAT/TXT/ASC files) #}
-  {% set plottableUploads = [] %}
-  {% for u in Entity.entityData.uploads|default([]) %}
-    {% set uExt = u.real_name|getExt %}
-    {% if uExt matches '/^(csv|tsv|xy|dat|txt|asc)$/i' and u.state != enum('Elabftw\\Enums\\State').Archived.value %}
-      {% set uUrl = 'app/download.php?f=' ~ (u.long_name|e('url')) ~ '&storage=' ~ u.storage ~ '&name=' ~ (u.real_name|e('url')) ~ (accessKey ? '&access_key=' ~ (accessKey|e('url')) : '') %}
-      {% set plottableUploads = plottableUploads|merge([{'id': u.id, 'name': u.real_name, 'url': uUrl}]) %}
+    {# INLINE CHARACTERIZATION DATA PLOTTER & NATIVE INSTRUMENT INSPECTOR (inside #uploadsDiv so AJAX uploads refresh it) #}
+    {% set plottableUploads = [] %}
+    {% for u in Entity.entityData.uploads|default([]) %}
+      {% set uExt = u.real_name|getExt %}
+      {% if uExt matches '/^(brml|bmrl|xrdml|ras|uxd|xye|jdx|dx|vms|opj|opju|csv|tsv|xy|dat|txt|asc)$/i' and u.state != enum('Elabftw\\Enums\\State').Archived.value %}
+        {% set uUrl = 'app/download.php?f=' ~ (u.long_name|e('url')) ~ '&storage=' ~ u.storage ~ '&name=' ~ (u.real_name|e('url')) ~ (accessKey ? '&access_key=' ~ (accessKey|e('url')) : '') %}
+        {% set plottableUploads = plottableUploads|merge([{'id': u.id, 'name': u.real_name, 'url': uUrl}]) %}
+      {% endif %}
+    {% endfor %}
+    {% if plottableUploads|length > 0 %}
+      <div class='w-100 mt-2'>
+        <details id='entity-data-plotter-details' class='entity-plotter-details'>
+          <summary><i class='fas fa-chart-line fa-fw mr-1' aria-hidden='true'></i>{{ 'Characterization Data Plotter & Instrument Metadata'|trans }} ({{ plottableUploads|length }})</summary>
+          <div id='entity-data-plotter-mount' class='mt-2' data-files='{{ plottableUploads|json_encode|e('html_attr') }}'></div>
+        </details>
+      </div>
     {% endif %}
-  {% endfor %}
-  {% if plottableUploads|length > 0 %}
-    <details id='entity-data-plotter-details' class='entity-plotter-details mt-2'>
-      <summary><i class='fas fa-chart-line fa-fw mr-1' aria-hidden='true'></i>{{ 'Characterization Data Plotter'|trans }} ({{ plottableUploads|length }})</summary>
-      <div id='entity-data-plotter-mount' class='mt-2' data-files='{{ plottableUploads|json_encode|e('html_attr') }}'></div>
-    </details>
-  {% endif %}
+  </div>
   <hr>
 </div>{# #filesDiv #}

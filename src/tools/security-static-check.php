@@ -88,6 +88,7 @@ $customCodePaths = array(
     'src/ts/data-plotter-utils.ts',
     'src/ts/data-plotter.ts',
     'src/ts/graph.ts',
+    'src/ts/instrument-parsers.ts',
     'src/ts/materials-calc.ts',
     'src/ts/materials.ts',
     'src/ts/security-audit.ts',

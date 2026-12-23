@@ -96,8 +96,8 @@
   let errorMessage = $state<string>('');
   let requestSeq = 0;
 
-  // Interactive wire-canvas state
-  let toolMode = $state<CanvasToolMode>(untrack(() => (isAnon ? 'move' : 'wire')));
+  // Interactive wire-canvas state (default to Move / Pan for comfortable navigation)
+  let toolMode = $state<CanvasToolMode>('move');
   let wireBidirectional = $state<boolean>(false);
   let activeWireDrag = $state<ActiveWireDrag | null>(null);
   let boxSelect = $state<BoxSelectState | null>(null);
@@ -1722,18 +1722,7 @@
   <div class='graph-toolbar'>
     <div class='graph-toolbar-group'>
       {#if canEditCanvas}
-        <div class='graph-mode-segmented' role='group' aria-label={t('graph-mode-wire', 'Wire & Select')}>
-          <button
-            type='button'
-            class='graph-mode-btn'
-            class:is-active={toolMode === 'wire'}
-            aria-pressed={toolMode === 'wire'}
-            title={`${t('graph-mode-wire', 'Wire & Select')} (W)`}
-            onclick={() => setToolMode('wire')}
-          >
-            <i class='fas fa-bezier-curve fa-fw' aria-hidden='true'></i>
-            <span>{t('graph-mode-wire', 'Wire & Select')}</span>
-          </button>
+        <div class='graph-mode-segmented' role='group' aria-label={t('graph-mode-move', 'Move / Pan')}>
           <button
             type='button'
             class='graph-mode-btn'
@@ -1744,6 +1733,17 @@
           >
             <i class='fas fa-up-down-left-right fa-fw' aria-hidden='true'></i>
             <span>{t('graph-mode-move', 'Move / Pan')}</span>
+          </button>
+          <button
+            type='button'
+            class='graph-mode-btn'
+            class:is-active={toolMode === 'wire'}
+            aria-pressed={toolMode === 'wire'}
+            title={`${t('graph-mode-wire', 'Wire & Select')} (W)`}
+            onclick={() => setToolMode('wire')}
+          >
+            <i class='fas fa-bezier-curve fa-fw' aria-hidden='true'></i>
+            <span>{t('graph-mode-wire', 'Wire & Select')}</span>
           </button>
         </div>
 
