@@ -65,6 +65,7 @@ $rootDir = dirname(__DIR__, 2);
 $customCodePaths = array(
     'src/Commands/SecurityAudit.php',
     'src/Controllers/GraphController.php',
+    'src/Controllers/HelpController.php',
     'src/Controllers/SwitchTeamController.php',
     'src/Models/Chat.php',
     'src/Models/Folders.php',
@@ -85,6 +86,7 @@ $customCodePaths = array(
     'src/ts/team-switcher.ts',
     'web/app/controllers/SwitchTeamController.php',
     'web/graph.php',
+    'web/help.php',
 );
 
 $secretAllowlistPaths = array(

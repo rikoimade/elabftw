@@ -9,12 +9,16 @@
         </button>
       </div>
       <div class='modal-body' data-wait='{{ 'Please wait…'|trans }}'>
-        <p>{{ 'eLabFTW is a free and open source electronic laboratory notebook crafted by %s and contributors.'|trans|format("<a href='https://www.deltablot.com' class='external-link' target='_blank' rel='noopener'>Deltablot</a>")|raw }}</p>
-        {% set releaseUrl = 'https://github.com/elabftw/elabftw/releases/tag/' ~ constant('Elabftw\\Elabftw\\BuildInfo::VERSION') %}
-        {% set releaseLink = "<a href='%s' class='external-link' target='_blank' rel='noopener'>%s</a>"|format(releaseUrl, constant('Elabftw\\Elabftw\\BuildInfo::VERSION')) %}
-        <p>{{ 'Running version: %s'|trans|format(releaseLink)|raw }}</p>
-        <p>{{ 'License: %s'|trans|format("<a href='https://github.com/elabftw/elabftw/?tab=AGPL-3.0-1-ov-file#readme' class='external-link' target='_blank' rel='noopener'>Affero GPL v3</a>")|raw }}</p>
-        <p>{{ 'Source code: %s'|trans|format("<a href='https://github.com/elabftw/elabftw/' class='external-link' target='_blank' rel='noopener'>GitHub repository</a>")|raw }}</p>
+        <p>{{ 'This instance runs a customized, upstream-compatible fork of eLabFTW with team isolation enhancements, hierarchical folders, interactive relation graphs, Lab Assistant chat, and built-in security auditing.'|trans }}</p>
+        {% set fullVersion = constant('Elabftw\\Elabftw\\BuildInfo::VERSION') %}
+        {% set baseVersion = fullVersion|split('-')|first %}
+        {% set releaseUrl = 'https://github.com/elabftw/elabftw/releases/tag/v' ~ baseVersion %}
+        <p>{{ 'Running version:'|trans }} <strong>{{ fullVersion }}</strong> (<a href='{{ releaseUrl }}' class='external-link' target='_blank' rel='noopener'>{{ 'upstream v%s'|trans|format(baseVersion) }}</a>)</p>
+        <p><a href='/help.php'><i class='fas fa-book-open fa-fw mr-1' aria-hidden='true'></i>{{ 'Open Lab Guide & Custom Features'|trans }}</a></p>
+        <hr />
+        <p class='mb-1'>{{ 'eLabFTW is a free and open source electronic laboratory notebook crafted by %s and contributors.'|trans|format("<a href='https://www.deltablot.com' class='external-link' target='_blank' rel='noopener'>Deltablot</a>")|raw }}</p>
+        <p class='mb-1'>{{ 'License: %s'|trans|format("<a href='https://github.com/elabftw/elabftw/?tab=AGPL-3.0-1-ov-file#readme' class='external-link' target='_blank' rel='noopener'>Affero GPL v3</a>")|raw }}</p>
+        <p class='mb-0'>{{ 'Upstream source code: %s'|trans|format("<a href='https://github.com/elabftw/elabftw/' class='external-link' target='_blank' rel='noopener'>GitHub repository</a>")|raw }}</p>
       </div>
       <div class='modal-footer'>
         <button type='button' class='btn btn-secondary' data-dismiss='modal'>{{ 'Close'|trans }}</button>

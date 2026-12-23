@@ -1,0 +1,172 @@
+{% extends 'base.html' %}
+
+{% block body %}
+<div class='help-guide'>
+  <header class='help-guide-header'>
+    <div class='help-guide-header-main'>
+      <h2 class='help-guide-title'>
+        <i class='fas fa-book-open fa-fw mr-1' aria-hidden='true'></i>{{ 'Lab Guide & Custom Features'|trans }}
+      </h2>
+      <p class='help-guide-subtitle mb-0'>
+        {{ 'Quick reference for this customized eLabFTW workspace (v%s, based on upstream %s).'|trans|format(customVersion, upstreamVersion) }}
+      </p>
+    </div>
+    <nav class='help-guide-toc' aria-label='{{ 'Sections'|trans }}'>
+      <a class='help-toc-pill' href='#workspace-teams'><i class='fas fa-people-group fa-fw' aria-hidden='true'></i>{{ 'Teams'|trans }}</a>
+      <a class='help-toc-pill' href='#experiments-vs-resources'><i class='fas fa-flask fa-fw' aria-hidden='true'></i>{{ 'Experiments vs Resources'|trans }}</a>
+      <a class='help-toc-pill' href='#folders'><i class='fas fa-folder-tree fa-fw' aria-hidden='true'></i>{{ 'Folders'|trans }}</a>
+      <a class='help-toc-pill' href='#relation-graph'><i class='fas fa-diagram-project fa-fw' aria-hidden='true'></i>{{ 'Relation graph'|trans }}</a>
+      <a class='help-toc-pill' href='#lab-assistant'><i class='fas fa-wand-magic-sparkles fa-fw' aria-hidden='true'></i>{{ 'Lab Assistant'|trans }}</a>
+      <a class='help-toc-pill' href='#shortcuts'><i class='fas fa-keyboard fa-fw' aria-hidden='true'></i>{{ 'Shortcuts'|trans }}</a>
+      <a class='help-toc-pill' href='#security'><i class='fas fa-shield-halved fa-fw' aria-hidden='true'></i>{{ 'Security'|trans }}</a>
+      <a class='help-toc-pill' href='#upstream-docs'><i class='fas fa-book fa-fw' aria-hidden='true'></i>{{ 'Upstream Docs'|trans }}</a>
+    </nav>
+  </header>
+
+  <div class='help-guide-grid'>
+    {# 1. WORKSPACE & TEAM ISOLATION #}
+    <section id='workspace-teams' class='help-card'>
+      <h3><i class='fas fa-people-group fa-fw' aria-hidden='true'></i>{{ 'Workspace & Team Isolation'|trans }}</h3>
+      <p>{{ 'Every page displays your active team badge beside the page breadcrumb in the top bar so you always know which team workspace you are editing.'|trans }}</p>
+      <ul>
+        <li><strong>{{ 'Collapsed-by-default team switcher'|trans }}</strong>: {{ 'Click your active team at the top of the left sidebar to view other teams you belong to.'|trans }}</li>
+        <li><strong>{{ 'Inline confirmation'|trans }}</strong>: {{ 'Selecting an inactive team opens an inline Switch / Cancel confirmation bar (with a warning if you are on an Edit page) to prevent accidental cross-team switches.'|trans }}</li>
+        <li><strong>{{ 'Pinning & filtering'|trans }}</strong>: {{ 'Pin frequent teams to keep them near the top; a search box appears automatically when you belong to 4 or more teams.'|trans }}</li>
+        <li><strong>{{ 'Compact Dashboard'|trans }}</strong>: {{ 'Use the Dashboard for team announcements, team description, compact KPIs, and recent experiments, resources, and bookings. Team admins can edit the team overview directly from the Dashboard.'|trans }}</li>
+      </ul>
+    </section>
+
+    {# 2. EXPERIMENTS VS RESOURCES #}
+    <section id='experiments-vs-resources' class='help-card'>
+      <h3><i class='fas fa-layer-group fa-fw' aria-hidden='true'></i>{{ 'Experiments vs Resources'|trans }}</h3>
+      <p>{{ 'In the left pane, Experiments and Resources are visually color-coded and expand one at a time so their menus never get mixed up:'|trans }}</p>
+      <div class='help-entity-compare'>
+        <div class='help-entity-box is-experiments'>
+          <div class='help-entity-box-title'><i class='fas fa-flask fa-fw' aria-hidden='true'></i>{% trans %}Experiment{% plural 2 %}Experiments{% endtrans %}</div>
+          <p class='mb-0'>{{ 'Time-stamped lab records, protocols, measurements, and observations. Marked with a blue accent rail in the sidebar and blue circles in the Relation Graph.'|trans }}</p>
+        </div>
+        <div class='help-entity-box is-resources'>
+          <div class='help-entity-box-title'><i class='fas fa-cubes-stacked fa-fw' aria-hidden='true'></i>{% trans %}Resource{% plural 2 %}Resources{% endtrans %}</div>
+          <p class='mb-0'>{{ 'Reusable lab assets such as samples, chemicals, substrates, equipment, and bookable instruments. Marked with a teal accent rail in the sidebar and squares in the Relation Graph.'|trans }}</p>
+        </div>
+      </div>
+    </section>
+
+    {# 3. HIERARCHICAL FOLDERS #}
+    <section id='folders' class='help-card'>
+      <h3><i class='fas fa-folder-tree fa-fw' aria-hidden='true'></i>{{ 'Hierarchical Folders & Table Drag-and-Drop'|trans }}</h3>
+      <p>{{ 'Organize Experiments and Resources into nested team folders directly in the left sidebar.'|trans }}</p>
+      <ul>
+        <li><strong>{{ 'Create & nest folders'|trans }}</strong>: {{ 'Expand Experiments or Resources in the left pane and use the + button beside Folders to create root or child folders, rename, or reorganize them.'|trans }}</li>
+        <li><strong>{{ 'Drag rows into folders'|trans }}</strong>: {{ 'In Table view, drag a single row—or select multiple checkboxes and drag the selection—directly onto any folder in the left sidebar to assign entries.'|trans }}</li>
+        <li><strong>{{ 'Graph from folder'|trans }}</strong>: {{ 'When viewing a folder, click the Relation Graph shortcut in the folder bar to inspect links scoped to that folder.'|trans }}</li>
+      </ul>
+    </section>
+
+    {# 4. INTERACTIVE RELATION GRAPH #}
+    <section id='relation-graph' class='help-card'>
+      <h3><i class='fas fa-diagram-project fa-fw' aria-hidden='true'></i>{{ 'Interactive Relation Graph'|trans }}</h3>
+      <p>{{ 'Visualize and edit links across Experiments and Resources on a node-and-wire canvas.'|trans }} <a href='graph.php'>{{ 'Open Relation graph'|trans }} &rarr;</a></p>
+      <ul>
+        <li><strong>{{ 'Drag-to-wire links'|trans }}</strong>: {{ 'Drag from a node handle onto another node to create links. Select multiple sources or targets for 1:N, N:1, or N:M wiring.'|trans }}</li>
+        <li><strong>{{ 'Multi-select'|trans }}</strong>: {{ 'Hold Shift and click nodes, or drag a marquee box on the canvas to select multiple nodes at once.'|trans }}</li>
+        <li><strong>{{ 'Edit & reverse wires'|trans }}</strong>: {{ 'Click any edge to inspect, reverse direction, or remove the link in the inspector pane.'|trans }}</li>
+        <li><strong>{{ 'Local entry graph'|trans }}</strong>: {{ 'Open the Local Relation Graph collapsible block on any Experiment or Resource page to see its immediate neighborhood.'|trans }}</li>
+      </ul>
+    </section>
+
+    {# 5. LAB ASSISTANT CHAT #}
+    <section id='lab-assistant' class='help-card help-card-wide'>
+      <h3><i class='fas fa-wand-magic-sparkles fa-fw' aria-hidden='true'></i>{{ 'Lab Assistant Chat'|trans }}</h3>
+      <p>{{ 'Click the floating assistant button in the bottom-right corner or press Alt+/ on any page to query, summarize, and navigate your notebook without leaving your current view.'|trans }}</p>
+      <div class='help-two-col'>
+        <div>
+          <h4>{{ 'Context & Read-Only Tools'|trans }}</h4>
+          <ul>
+            <li><strong>{{ 'Automatic context'|trans }}</strong>: {{ 'On an Experiment/Resource page or while selecting nodes in Relation Graph, the assistant attaches that entry metadata, tags, and links. Click the context pill to detach/re-attach anytime.'|trans }}</li>
+            <li><strong>{{ 'Permission-filtered queries'|trans }}</strong>: {{ 'All searches and tool calls strictly obey eLabFTW read permissions and your active team. Chat history and API keys stay in your browser localStorage, scoped by user and team.'|trans }}</li>
+            <li><strong>{{ 'Built-in (Offline) mode'|trans }}</strong>: {{ 'Works with zero external LLM—supports summarizing the current entry, listing folders, showing links, filtering by status, and keyword search.'|trans }}</li>
+          </ul>
+        </div>
+        <div>
+          <h4>{{ 'AI Providers & Models'|trans }}</h4>
+          <ul>
+            <li><strong>{{ 'Preset LAN Ollama clusters'|trans }}</strong>: {{ 'Open the sliders icon in the chat header to switch between preconfigured local Ollama nodes (one-north, two-north, three-north) and select any installed chat model.'|trans }}</li>
+            <li><strong>{{ 'Custom provider'|trans }}</strong>: {{ 'Connect your own OpenAI-compatible or Ollama endpoint. Optional API keys are stored only in your browser and never written to the eLabFTW database.'|trans }}</li>
+            <li><strong>{{ 'Server default'|trans }}</strong>: {{ 'When configured by your Sysadmin via ELAB_AI_API_URL, a Server Default provider appears automatically.'|trans }}</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    {# 6. KEYBOARD SHORTCUTS #}
+    <section id='shortcuts' class='help-card'>
+      <h3><i class='fas fa-keyboard fa-fw' aria-hidden='true'></i>{{ 'Keyboard Shortcuts'|trans }}</h3>
+      <table class='table table-sm help-shortcuts-table mb-0'>
+        <tbody>
+          <tr>
+            <td><kbd>Alt</kbd> + <kbd>/</kbd></td>
+            <td>{{ 'Toggle Lab Assistant chat panel'|trans }}</td>
+          </tr>
+          <tr>
+            <td><kbd>Enter</kbd> / <kbd>Shift</kbd> + <kbd>Enter</kbd></td>
+            <td>{{ 'Send chat message / insert new line'|trans }}</td>
+          </tr>
+          <tr>
+            <td><kbd>Esc</kbd></td>
+            <td>{{ 'Dismiss team switch confirmation, flyouts, or Lab Assistant'|trans }}</td>
+          </tr>
+          <tr>
+            <td><kbd>Shift</kbd> + {{ 'Click'|trans }}</td>
+            <td>{{ 'Multi-select nodes on the Relation Graph canvas'|trans }}</td>
+          </tr>
+          <tr>
+            <td><kbd>←</kbd> / <kbd>→</kbd></td>
+            <td>{{ 'Resize sidebar when focused on the resize handle'|trans }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    {# 7. SECURITY & ADMINISTRATION #}
+    <section id='security' class='help-card'>
+      <h3><i class='fas fa-shield-halved fa-fw' aria-hidden='true'></i>{{ 'Security & Data Hygiene'|trans }}</h3>
+      <ul>
+        <li><strong>{{ 'Strict team boundaries'|trans }}</strong>: {{ 'Active team is always shown in the top bar; switching teams requires explicit confirmation and refreshes your session context.'|trans }}</li>
+        <li><strong>{{ 'Upstream schema compatibility'|trans }}</strong>: {{ 'All custom tables/columns use additive, reversible migrations so data remains compatible with upstream eLabFTW.'|trans }}</li>
+        {% if App.Users.userData.is_sysadmin %}
+          <li><strong>{{ 'Built-in Security Audit'|trans }}</strong>: {{ 'Inspect runtime hardening, Sysadmin 2FA coverage, secret handling, and Composer/Yarn CVE status under'|trans }} <a href='sysconfig.php?tab=15'>{{ 'Sysconfig → Security Audit'|trans }}</a> {{ 'or run'|trans }} <code>bin/console security:audit</code>.</li>
+          <li><strong>{{ 'Zero-plaintext secrets'|trans }}</strong>: {{ 'Supports Docker *_FILE secrets, AWS S3 IAM task/instance roles, and AWS RDS IAM authentication.'|trans }}</li>
+        {% else %}
+          <li><strong>{{ 'Account security'|trans }}</strong>: {{ 'Enable 2FA and manage your personal API keys in'|trans }} <a href='ucp.php'>{{ 'User Control Panel'|trans }}</a>.</li>
+        {% endif %}
+      </ul>
+    </section>
+
+    {# 8. UPSTREAM REFERENCE #}
+    <section id='upstream-docs' class='help-card help-card-wide'>
+      <h3><i class='fas fa-book fa-fw' aria-hidden='true'></i>{{ 'Core eLabFTW Documentation & Attribution'|trans }}</h3>
+      <p class='mb-2'>{{ 'For standard eLabFTW features (rich-text editor, templates, extra fields, scheduler, compounds, inventory, cryptographic timestamping, and REST API v2), consult the official upstream documentation:'|trans }}</p>
+      <div class='help-external-links'>
+        <a class='btn btn-sm btn-secondary' href='https://doc.elabftw.net' target='_blank' rel='noopener'>
+          <i class='fas fa-book fa-fw mr-1' aria-hidden='true'></i>{{ 'Official eLabFTW Docs'|trans }}
+        </a>
+        <a class='btn btn-sm btn-secondary' href='https://doc.elabftw.net/docs/usage/api' target='_blank' rel='noopener'>
+          <i class='fas fa-code fa-fw mr-1' aria-hidden='true'></i>{{ 'API Documentation'|trans }}
+        </a>
+        <a class='btn btn-sm btn-secondary' href='https://doc.elabftw.net/docs/usage/metadata' target='_blank' rel='noopener'>
+          <i class='fas fa-table-list fa-fw mr-1' aria-hidden='true'></i>{{ 'Extra Fields & Metadata'|trans }}
+        </a>
+        {% if App.Config.configArr.support_url %}
+          <a class='btn btn-sm btn-secondary' href='{{ App.Config.configArr.support_url }}' target='_blank' rel='noopener'>
+            <i class='fas fa-bell-concierge fa-fw mr-1' aria-hidden='true'></i>{{ 'Instance Support'|trans }}
+          </a>
+        {% endif %}
+      </div>
+      <p class='help-attribution mb-0 mt-3'>
+        {{ 'Based on eLabFTW by Nicolas CARPi, Deltablot SASU, and contributors under GNU AGPL-3.0.'|trans }}
+      </p>
+    </section>
+  </div>
+</div>
+{% endblock body %}

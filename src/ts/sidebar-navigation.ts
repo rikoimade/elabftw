@@ -366,15 +366,51 @@ export function initSidebarNavigation(userId: number, teamId: number): boolean {
     writeStorage(storageKey, JSON.stringify(pins));
   });
 
+  // Keep Experiments and Resources mutually exclusive so their menus never mix.
+  const exclusiveEntityGroupIds = ['navExperimentsDropdown', 'navResourcesDropdown'];
+  const activeEntityGroupId = exclusiveEntityGroupIds.find(
+    id => sidebar.querySelector<HTMLButtonElement>(`#${id}`)?.classList.contains('sidebar-current-group'),
+  ) ?? null;
+
+  function collapseOtherEntityGroups(openedId: string): void {
+    if (!exclusiveEntityGroupIds.includes(openedId)) return;
+    exclusiveEntityGroupIds.forEach(otherId => {
+      if (otherId === openedId) return;
+      const otherControl = sidebar.querySelector<HTMLButtonElement>(`#${otherId}`);
+      const otherMenu = otherControl ? controlled(otherControl) : null;
+      if (!otherControl || !otherMenu) return;
+      otherMenu.hidden = true;
+      otherControl.setAttribute('aria-expanded', 'false');
+      rememberDisclosure(otherId, false);
+    });
+  }
+
   // Bind the server-rendered disclosure, preserving saved accordion state.
   function bindDisclosure(control: HTMLButtonElement, menu: HTMLElement): void {
     const utility = isUtility(control);
     const isTeamSwitcher = control.id === 'sidebar-teams-toggle';
+    const isEntityGroup = exclusiveEntityGroupIds.includes(control.id);
     if (!utility) {
       if (isTeamSwitcher) {
         // Keep the team switcher collapsed by default to reinforce team isolation.
         menu.hidden = true;
         control.setAttribute('aria-expanded', 'false');
+      } else if (isEntityGroup) {
+        let shouldOpen: boolean;
+        if (activeEntityGroupId !== null) {
+          shouldOpen = control.id === activeEntityGroupId;
+        } else {
+          const siblingOpen = exclusiveEntityGroupIds.some(otherId => {
+            if (otherId === control.id) return false;
+            const otherControl = sidebar.querySelector<HTMLButtonElement>(`#${otherId}`);
+            const otherMenu = otherControl ? controlled(otherControl) : null;
+            return otherMenu !== null && !otherMenu.hidden;
+          });
+          shouldOpen = !siblingOpen && (openGroups.get(control.id) ?? false);
+        }
+        menu.hidden = !shouldOpen;
+        control.setAttribute('aria-expanded', String(shouldOpen));
+        rememberDisclosure(control.id, shouldOpen);
       } else {
         const openByDefault = control.classList.contains('sidebar-current-group')
           || (control === pinnedToggle && pins.length > 0);
@@ -419,6 +455,9 @@ export function initSidebarNavigation(userId: number, teamId: number): boolean {
       }
       menu.hidden = !menu.hidden;
       control.setAttribute('aria-expanded', String(!menu.hidden));
+      if (!menu.hidden && isEntityGroup) {
+        collapseOtherEntityGroups(control.id);
+      }
       if (utility) {
         if (!menu.hidden) menu.dispatchEvent(new Event('sidebar-flyout-open'));
       } else if (!isTeamSwitcher) rememberDisclosure(control.id, !menu.hidden);

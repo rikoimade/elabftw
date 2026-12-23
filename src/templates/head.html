@@ -114,20 +114,23 @@
         </div>
         {% endif %}
 
-        {# Help/Community dropdown #}
+        {# Help dropdown #}
         <div class='nav-item dropdown'>
           <button class='btn nav-link border-0' id='navbarDropdownHelp' type='button' aria-label='{{ 'Help menu'|trans }}' data-toggle='dropdown' aria-haspopup='true' aria-expanded='false'><i class='fas fa-circle-question fa-2x'></i></button>
           <div class='dropdown-menu dropdown-menu-right'>
-            <a class='dropdown-item' href='{{ App.getWhatsnewLink(constant('Elabftw\\Elabftw\\BuildInfo::VERSION_INT')) }}' target='_blank' rel='noopener'><i class='fas fa-newspaper fa-fw'></i> {{ "What's new"|trans }}</a>
-            <a class='dropdown-item' href='https://doc.elabftw.net' target='_blank' rel='noopener'><i class='fas fa-book fa-fw'></i> {{ 'Documentation'|trans }}</a>
-            <a class='dropdown-item' href='https://doc.elabftw.net/docs/usage/api' target='_blank' rel='noopener'><i class='fas fa-book fa-fw'></i> API {{ 'Documentation'|trans }}</a>
-            <a class='dropdown-item' href='https://doc.elabftw.net/docs/usage/offline' target='_blank' rel='noopener'><i class='fas fa-plane fa-fw'></i> {{ 'Offline application'|trans }}</a>
-            <a class='dropdown-item' href='{{ App.Config.configArr.support_url }}' target='_blank' rel='noopener'><i class='fas fa-bell-concierge fa-fw'></i> {{ 'Support'|trans }}</a>
-            <a class='dropdown-item' href='https://github.com/elabftw/elabftw/discussions/' target='_blank' rel='noopener'><i class='fas fa-comments fa-fw'></i> {{ 'Community forum'|trans }}</a>
-            <a class='dropdown-item' href='{{ App.Config.configArr.chat_url }}' target='_blank' rel='noopener'><i class='fas fa-comment-dots fa-fw'></i> {{ 'Chat room'|trans }}</a>
+            <a class='dropdown-item' href='/help.php'><i class='fas fa-book-open fa-fw'></i> {{ 'Lab Guide & Features'|trans }}</a>
+            <a class='dropdown-item' href='/help.php#lab-assistant'><i class='fas fa-wand-magic-sparkles fa-fw'></i> {{ 'Lab Assistant'|trans }}</a>
+            <a class='dropdown-item' href='/help.php#relation-graph'><i class='fas fa-diagram-project fa-fw'></i> {{ 'Relation graph'|trans }}</a>
+            <a class='dropdown-item' href='/help.php#shortcuts'><i class='fas fa-keyboard fa-fw'></i> {{ 'Keyboard Shortcuts'|trans }}</a>
+            {% if App.Users.userData.is_sysadmin %}
+              <a class='dropdown-item' href='/sysconfig.php?tab=15'><i class='fas fa-shield-halved fa-fw'></i> {{ 'Security Audit'|trans }}</a>
+            {% endif %}
             <div class='dropdown-divider'></div>
-            <a class='dropdown-item' href='https://github.com/elabftw/elabftw/issues/new/choose' target='_blank' rel='noopener'><i class='fas fa-bug fa-fw'></i> {{ 'Submit feedback'|trans }}</a>
-            <a class='dropdown-item' href='https://doc.elabftw.net/docs/contributing/intro' target='_blank' rel='noopener'><i class='fas fa-handshake-angle fa-fw'></i> {{ 'Contribute to eLabFTW'|trans }}</a>
+            <a class='dropdown-item' href='https://doc.elabftw.net' target='_blank' rel='noopener'><i class='fas fa-book fa-fw'></i> {{ 'Official eLabFTW Docs'|trans }}</a>
+            <a class='dropdown-item' href='https://doc.elabftw.net/docs/usage/api' target='_blank' rel='noopener'><i class='fas fa-code fa-fw'></i> {{ 'API Documentation'|trans }}</a>
+            {% if App.Config.configArr.support_url %}
+              <a class='dropdown-item' href='{{ App.Config.configArr.support_url }}' target='_blank' rel='noopener'><i class='fas fa-bell-concierge fa-fw'></i> {{ 'Support'|trans }}</a>
+            {% endif %}
             <div class='dropdown-divider'></div>
             <a class='dropdown-item' data-action='toggle-modal' data-target='aboutElabftwModal'><i class='fas fa-circle-info fa-fw'></i> {{ 'About eLabFTW'|trans }}</a>
           </div>

@@ -1,0 +1,32 @@
+<?php
+
+/**
+ * @author Nicolas CARPi <nico-git@deltablot.email>
+ * @copyright 2026 Nicolas CARPi
+ * @see https://www.elabftw.net Official website
+ * @license AGPL-3.0
+ * @package elabftw
+ */
+
+declare(strict_types=1);
+
+namespace Elabftw\Elabftw;
+
+use Elabftw\Controllers\HelpController;
+use Exception;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * In-app Help & Lab Guide tailored to this customized eLabFTW instance.
+ */
+require_once 'app/init.inc.php';
+
+$Response = new Response();
+
+try {
+    $Response = new HelpController($App)->getResponse();
+} catch (Exception $e) {
+    $Response = $App->getResponseFromException($e);
+} finally {
+    $Response->send();
+}

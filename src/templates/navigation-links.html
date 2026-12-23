@@ -12,7 +12,7 @@
     ] %}
     {% set onPage = scriptName == group.page %}
     {% set groupActive = scriptName in [group.page, group.templates, group.type ~ '-categories.php', group.type ~ '-status.php'] %}
-    <div class='nav-item dropdown'>
+    <div class='nav-item dropdown sidebar-entity-group sidebar-entity-{{ group.type }}'>
       {{ nav.disclosure(group.id, group.id ~ '-items', group.label, group.glyph, groupActive) }}
       <div class='sidebar-menu' id='{{ group.id }}-items' data-compact-href='{{ group.page }}'{% if not groupActive %} hidden{% endif %}>
         <form class='sidebar-search form-inline' action='{{ group.page }}' aria-label='{{ group.t.quick }}'>

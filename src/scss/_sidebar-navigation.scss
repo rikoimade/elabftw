@@ -20,6 +20,8 @@
   --sidebar-active-bg: color-mix(in srgb, var(--primary) 10%, var(--sidebar-bg));
   --sidebar-active-fg: color-mix(in srgb, var(--sidebar-fg) 75%, var(--primary));
   --sidebar-panel-bg: color-mix(in srgb, var(--sidebar-fg) 5%, var(--sidebar-bg));
+  --sidebar-exp-accent: var(--primary);
+  --sidebar-res-accent: #0f766e;
   --sidebar-shadow: 0 4px 16px rgba(28, 43, 60, 0.16);
   --sidebar-logo-filter: brightness(0) invert(0.25);
   --sidebar-compact-logo-filter: var(--sidebar-logo-filter);
@@ -28,6 +30,7 @@
 
   &:is(.dark-mode, .midnight) {
     --sidebar-image: none;
+    --sidebar-res-accent: #2dd4bf;
     --sidebar-active-bg: color-mix(in srgb, var(--primary) 7%, var(--sidebar-bg));
     --sidebar-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
     --sidebar-logo-filter: none;
@@ -334,6 +337,51 @@
       .input-group {
         min-width: 0;
         width: 100%;
+      }
+    }
+
+    // Visually separate Experiments (blue) and Resources (teal) in the left pane.
+    .sidebar-entity-group {
+      border-radius: 6px;
+      margin-bottom: 4px;
+    }
+
+    .sidebar-entity-experiments {
+      --nav-entity-accent: var(--sidebar-exp-accent);
+    }
+
+    .sidebar-entity-resources {
+      --nav-entity-accent: var(--sidebar-res-accent);
+    }
+
+    .sidebar-entity-group > .sidebar-disclosure {
+      border-left-color: color-mix(in srgb, var(--nav-entity-accent) 45%, transparent);
+
+      > i:first-child {
+        color: var(--nav-entity-accent);
+      }
+
+      &[aria-expanded='true'] {
+        background: color-mix(in srgb, var(--nav-entity-accent) 10%, transparent);
+        border-left-color: var(--nav-entity-accent);
+        color: var(--sidebar-fg);
+        font-weight: 700;
+      }
+    }
+
+    .sidebar-entity-group > .sidebar-menu {
+      border-left: 2px solid color-mix(in srgb, var(--nav-entity-accent) 45%, transparent);
+      margin-left: 11px;
+      padding-left: 8px;
+
+      .sidebar-link:is(.active, [aria-current='page']) {
+        background: color-mix(in srgb, var(--nav-entity-accent) 12%, transparent);
+        border-left-color: var(--nav-entity-accent) !important;
+        color: var(--sidebar-fg) !important;
+      }
+
+      .sidebar-link:is(.active, [aria-current='page']) > i {
+        color: var(--nav-entity-accent);
       }
     }
 

@@ -1,0 +1,215 @@
+/**
+ * @author Nicolas CARPi / Deltablot
+ * @copyright 2026 Nicolas CARPi
+ * @see https://www.elabftw.net Official website
+ * @license AGPL-3.0
+ */
+
+.help-guide {
+  margin: 0 auto;
+  max-width: 1120px;
+  padding-bottom: 24px;
+
+  .fas,
+  .far,
+  .fab {
+    color: inherit;
+  }
+}
+
+.help-guide-header {
+  background: var(--white);
+  border: 1px solid var(--firstlevel);
+  border-radius: 8px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+
+.help-guide-title {
+  color: var(--strongest);
+  font-size: 1.15rem;
+  font-weight: 800;
+  margin: 0 0 2px;
+
+  > i {
+    color: var(--primary);
+  }
+}
+
+.help-guide-subtitle {
+  color: var(--medium);
+  font-size: 0.85rem;
+}
+
+.help-guide-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.help-toc-pill {
+  align-items: center;
+  background: var(--superlight);
+  border: 1px solid var(--firstlevel);
+  border-radius: 999px;
+  color: var(--mediumstrong);
+  display: inline-flex;
+  font-size: 0.78rem;
+  font-weight: 600;
+  gap: 5px;
+  padding: 3px 9px;
+  text-decoration: none;
+
+  &:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    text-decoration: none;
+  }
+}
+
+.help-guide-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.help-card {
+  background: var(--white);
+  border: 1px solid var(--firstlevel);
+  border-radius: 8px;
+  padding: 14px 16px;
+  scroll-margin-top: 64px;
+
+  h3 {
+    align-items: center;
+    color: var(--strongest);
+    display: flex;
+    font-size: 0.96rem;
+    font-weight: 800;
+    gap: 7px;
+    margin: 0 0 8px;
+
+    > i {
+      color: var(--primary);
+    }
+  }
+
+  h4 {
+    color: var(--strongest);
+    font-size: 0.85rem;
+    font-weight: 700;
+    margin: 0 0 6px;
+  }
+
+  p {
+    color: var(--mediumstrong);
+    font-size: 0.88rem;
+    line-height: 1.45;
+    margin-bottom: 8px;
+  }
+
+  ul {
+    color: var(--mediumstrong);
+    font-size: 0.86rem;
+    line-height: 1.5;
+    margin: 0;
+    padding-left: 18px;
+
+    li + li {
+      margin-top: 4px;
+    }
+  }
+}
+
+.help-card-wide {
+  grid-column: 1 / -1;
+}
+
+.help-two-col {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.help-entity-compare {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.help-entity-box {
+  background: var(--superlight);
+  border: 1px solid var(--firstlevel);
+  border-left-width: 3px;
+  border-radius: 6px;
+  padding: 9px 10px;
+
+  &.is-experiments {
+    border-left-color: var(--primary);
+
+    .help-entity-box-title {
+      color: var(--primary);
+    }
+  }
+
+  &.is-resources {
+    border-left-color: var(--sidebar-res-accent);
+
+    .help-entity-box-title {
+      color: var(--sidebar-res-accent);
+    }
+  }
+}
+
+.help-entity-box-title {
+  align-items: center;
+  display: flex;
+  font-size: 0.85rem;
+  font-weight: 700;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.help-shortcuts-table {
+  font-size: 0.84rem;
+
+  td {
+    border-color: var(--firstlevel);
+    padding: 5px 6px;
+    vertical-align: middle;
+
+    &:first-child {
+      white-space: nowrap;
+      width: 1%;
+    }
+  }
+
+  kbd {
+    background: var(--superlight);
+    border: 1px solid var(--secondlevel);
+    border-radius: 4px;
+    color: var(--strongest);
+    font-size: 0.78rem;
+    padding: 1px 5px;
+  }
+}
+
+.help-external-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.help-attribution {
+  color: var(--medium);
+  font-size: 0.8rem;
+}
+
+@media (max-width: 900px) {
+  .help-guide-grid,
+  .help-two-col,
+  .help-entity-compare {
+    grid-template-columns: 1fr;
+  }
+}
