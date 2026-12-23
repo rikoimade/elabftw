@@ -1,183 +1,107 @@
-<p align='center'>
-  <img src='https://i.imgur.com/hq6SAZf.png' alt='elabftw logo' />
-</p>
+# eLabFTW — Custom Research Lab Fork
 
-<p align='center'>
-  <strong>A free, modern, versatile, secure electronic lab notebook for researchers</strong>
-</p>
+A customized, upstream-compatible fork of [eLabFTW](https://github.com/elabftw/elabftw) (open-source Electronic Lab Notebook) tailored for research lab workflows, local AI assistance, and self-hosted security auditing.
 
-### [Official website](https://www.elabftw.net) | [Live demo](https://demo.elabftw.net) | [Documentation](https://doc.elabftw.net) | [Dedicated hosting](https://www.deltablot.com/elabftw)
+- **Current version:** see [`VERSION`](./VERSION) (`<upstream>-custom.<revision>`)
+- **License:** GNU AGPL-3.0 ([`LICENSE`](./LICENSE))
 
-[![CircleCI](https://circleci.com/gh/elabftw/elabftw/tree/master.svg?style=svg)](https://circleci.com/gh/elabftw/elabftw/tree/master)
+---
 
-[![Code Coverage](https://codecov.io/gh/elabftw/elabftw/branch/master/graph/badge.svg?token=SHSZuaxt17)](https://codecov.io/gh/elabftw/elabftw)
-[![CII Best Practices](https://bestpractices.coreinfrastructure.org/projects/2766/badge)](https://bestpractices.coreinfrastructure.org/projects/2766)
-[![Join the chat at https://gitter.im/elabftw/elabftw](https://badges.gitter.im/elabftw/elabftw.svg)](https://gitter.im/elabftw/elabftw?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge)
-[![License](https://img.shields.io/badge/license-AGPL-blue.svg)](https://www.gnu.org/licenses/agpl-3.0.en.html)
-[![Release](https://img.shields.io/github/release/elabftw/elabftw.svg)](https://github.com/elabftw/elabftw/releases/latest)
-[![StackShare](https://img.shields.io/badge/tech-stack-0690fa.svg?style=flat)](https://stackshare.io/elabftw/elabftw)
-[![Joss](http://joss.theoj.org/papers/10.21105/joss.00146/status.svg)](http://joss.theoj.org/papers/10.21105/joss.00146)<br>
-[![Carbon offset](https://img.shields.io/ecologi/carbon/deltablot)](https://ecologi.com/deltablot)
-[![Trees](https://img.shields.io/ecologi/trees/deltablot)](https://ecologi.com/deltablot)
-[![Plant more](https://img.shields.io/badge/trees-plant%20more%20trees-brightgreen)](https://ecologi.com/?r=5f668f69232cc100192fbd04)
+## Custom Features
 
-# Description
+On top of upstream eLabFTW, this fork adds:
 
-**eLabFTW®** is an electronic lab notebook manager for research teams.
+1. **Team Hub & Sidebar Team Switcher** — Redesigned Dashboard Team Hub (`dashboard.php`) and instant one-click team switching in the left sidebar (`Card` and `Tree` views) with team descriptions.
+2. **Hierarchical Folders** — Nested folder organization for Experiments and Resources (`items`) in the left sidebar, including single/multi-row drag-and-drop in Table mode.
+3. **Interactive Relation Graph Canvas** — Cytoscape-based node-and-wire canvas (`graph.php`) for visualizing and editing relationships (1:1, 1:N, N:1, N:M) across experiments and resources.
+4. **Lab Assistant Chat** — Context-aware floating AI chat panel supporting LAN Ollama clusters (`one-north`, `two-north`, `three-north`), custom OpenAI-compatible/Ollama endpoints, offline fallback, and strict permission-filtered notebook tool calling. See [`docs/lab-assistant.md`](./docs/lab-assistant.md).
+5. **Self Vulnerability & Security Scanner** — Built-in runtime posture and dependency CVE auditing via Sysconfig (**Security Audit** tab), `bin/console security:audit`, static/taint checks, and server-side container scanning.
 
-It lets you store and organize your research experiments easily. It also features a database where any kind of objects (such as antibodies, plasmids, cell lines, boxes, _etc_.) can be stored.
-It is accessed _via_ the browser. Several research teams can be hosted on the same installation. This means **eLabFTW** can be installed at the institute level and host all team members at the same place. This is what is done at in many research institutions around the globe. It is also a great solution for companies looking into improving the traceability and reproducibility of their processes.
+All database extensions are strictly **additive and reversible** (UUIDv7 migrations) to maintain compatibility with upstream eLabFTW releases.
 
-## Features
+---
 
-* Lab notebook for experiments
-* Database for resources (lab reagents, equipment, storage, cell lines, chemical products, etc...)
-* Trusted timestamping
-* Blockchain timestamping
-* Import and export in various formats
-* Calendar to manage booking of equipment
-* Support for various scientific file formats
-* Molecule editor
-* LaTeX support
-* Todolist
-* Public REST API
-* Available in 21 languages
-* Advanced permissions system
-* Audited, secure codebase suitable for sensitive research results
-* Self contained service that doesn't leak data to third party
+## Server Deployment (Docker Compose)
 
-## How it works
+Full instructions live in [`containers/deploy-test/README.md`](./containers/deploy-test/README.md).
 
-**eLabFTW** is designed to be installed on a server, and people from the team can log in from their browser.
+### First-time setup
 
-![server client](https://i.imgur.com/BcfFgQS.gif)
+```bash
+git clone -b main <repo-url> elabftw
+cd elabftw/containers/deploy-test
+./setup.sh https://<SERVER-IP-OR-HOSTNAME>:3148
+docker compose up -d
+```
 
-# Installation
+### Updating an existing deployment
 
-**eLabFTW** can easily be installed on any GNU/Linux server. It requires at least 512 MB of RAM (1 GB recommended) and 300 MB of disk space. Installation is done through Docker, so [Docker](https://www.docker.com/) needs to be installed on the server. Since it runs in a Docker container, php, webservers or mysql do not have to be installed on your server.  Everything is provided by the containers so different versions and extensions do not matter. This makes upgrading versions much easier.
+```bash
+cd /path/to/elabftw
+git pull
+cd containers/deploy-test
+docker compose up -d --build
+```
 
-The documentation explains everything:
+---
 
-## [Installation instructions](https://doc.elabftw.net)
+## Local Development
 
-# Contributing
+All PHP, Composer, Yarn, PHPUnit, and `bin/console` commands run **inside** the `elabftw` Docker container.
 
-**eLabFTW** is a collaborative project. Your contributions are very welcome! Have a look at the [contributing page](https://doc.elabftw.net/docs/contributing/intro) to see how you can help with translation or code.
+```bash
+# Start local dev stack (https://elab.localhost:3148)
+./containers/elabdev/start.sh
 
-# Security
+# Build frontend assets (JS + CSS + parser)
+docker exec elabftw yarn buildall:dev
 
-See [SECURITY.md](./SECURITY.md).
+# Run custom unit tests
+docker exec elabftw php vendor/bin/phpunit tests/unit/models/
+```
 
-# Trademark
+Seeded dev Sysadmin credentials (from `src/tools/populate-config.yml.dist`):
+- `toto@yopmail.com` / `totototototo`
+- `demo@elabftw.net` / `testPassword`
 
-eLabFTW® is a registered trademark of Deltablot SASU in several jurisdictions.
+---
 
-The eLabFTW source code is licensed under the GNU AGPL. Use of the eLabFTW name, logo, and related branding is governed by [TRADEMARK.md](./TRADEMARK.md).
+## Self Security Scanning
 
-# Support
+```bash
+# Runtime posture + Packagist/OSV.dev dependency CVE audit
+docker exec elabftw bin/console security:audit
 
-## Community support
+# Offline posture-only audit (air-gapped safe)
+docker exec elabftw bin/console security:audit --offline
 
-Free support is available through [GitHub issues](https://github.com/elabftw/elabftw/issues/new/choose). Please open an issue if you have a problem, want to make a suggestion, ask a question or discuss a feature.
+# Static sink/secret check + Psalm taint analysis
+docker exec elabftw yarn security:static
+docker exec elabftw yarn security:taint
 
-You can also join the [chat room on Gitter](https://gitter.im/elabftw/elabftw).
+# Full server pre/post-deploy scan (add --image elabftw-custom:local for Trivy OS scan)
+./containers/deploy-test/scan.sh
+```
 
-## Commercial support
+Sysadmins can also run audits and download JSON reports directly in the browser under **Sysconfig → Security Audit**.
 
-PRO support and professional hosting are available from [Deltablot](https://www.deltablot.com/elabftw).
+---
 
-# Stay tuned
+## Branching & Team Guidelines
 
-[Subscribe to the newsletter](https://eepurl.com/bTjcMj) to be notified when a new release is out!
+- `master` — Clean mirror of upstream `elabftw/elabftw` (never commit custom code here).
+- `main` — Internal IMRE development branch.
 
-Or use GitHub to follow releases:
+Before contributing or proposing a feature, read **[`IMRE_DEV_GUIDE.md`](./IMRE_DEV_GUIDE.md)** (especially the mandatory upstream database schema compatibility rules and pre-PR verification checklist).
 
-![release watch](https://i.imgur.com/whSAWEs.gif)
+---
 
-# Funding
+## Upstream Credit, License & Security
 
-eLabFTW is distributed without charge. If you find this project useful, please consider making a small donation either:
+This repository is a fork of **[elabftw/elabftw](https://github.com/elabftw/elabftw)**, originally created and maintained by **Nicolas CARPi**, **[Deltablot SASU](https://www.deltablot.com)**, and the [eLabFTW contributors](https://github.com/elabftw/elabftw/graphs/contributors).
 
-* as a [GitHub Sponsor](https://github.com/sponsors/NicolasCARPi)
-
-* or with [Liberapay](https://liberapay.com/NicolasCARPi/donate)
-
-## Gold sponsors
-
-This project is backed by [Deltablot](https://www.deltablot.com) company.
-
-<p align='center'>
-  <a href="https://www.deltablot.com">
-    <img src='https://i.imgur.com/9j2a9na.jpg' alt='deltablot logo' />
-  </a>
-</p>
-
-* Atelier de la donnée ADOC Lorraine (projet financé avec le soutien du Fonds national pour la Science ouverte)
-* Department for the Development of Innovative Digital Use – French National Research Institute for Sustainable Development
-* Institut Curie – Centre de Recherche
-* Vrije Universiteit Brussel
-* Institute of Medical Biometry and Statistics, Faculty of Medicine and Medical Center – University of Freiburg, Germany
-* Georg-August-University Goettingen - Institute of Inorganic Chemistry
-* [Lablynx](https://www.lablynx.com/)
-
-# Related projects
-
-## API libraries
-
-* [elabftw/elabapi-python](https://github.com/elabftw/elabapi-python/): python library for interacting with APIv2
-* [elabftw/elabapi-javascript-example](https://github.com/elabftw/elabapi-javascript-example#readme): example code for interacting with APIv2 through JavaScript
-
-## Communities
-
-* [The ELN Consortium](https://github.com/TheELNConsortium/): a consortium of ELN vendors interested in improving interoperability between ELNs
-
-## Importing data from another ELN
-
-* [Importing data from RSpace](https://github.com/elabftw/rspace2elabftw): A python script to import .eln files from RSpace into eLabFTW
-* [Importing data from LabFolder](https://github.com/TheELNConsortium/any2eln): A python script to import data from LabFolder into eLabFTW, using their API
-
-## Third party libraries or scripts
-
-These projects were created by users of eLabFTW, check them out if interested!
-
-* [eLabLink](https://github.com/ThibautJacqmin/elablink): a simple Python interface to eLabFTW experiments and resources, with optional asynchronous synchronization of Labmate acquisition data, code and figures, for experimental scientists.
-* [elAPI](https://github.com/uhd-urz/elAPI/): a powerful, extensible API client for eLabFTW developed at the University Computing Centre of University of Heidelberg
-* [elAPI Plugins](https://github.com/sfb1638/elAPI_Plugins): a desktop application for bulk importing and exporting resources and experiments, part of the INF Project of CRC 1638 at the Heidelberg University Biochemistry Center (BZH)
-* [pyelabdata](https://github.com/FAU-PHYSIK-EP/pyelabdata): provides functions for simple one-line access to data stored in eLabFTW via Python
-* [elabftw-teamupload](https://github.com/HeFDI-DE/elabftw-teamupload/): Synchronize teamgroups and teams with users from Excel
-* [Reporting Dashboard](https://git.rwth-aachen.de/eln-rwth/reporting-scripts-public): Collection of scripts to create a reporting dashabord for eLabFTW SysAdmins
-* [elab2arc](https://github.com/nfdi4plants/elab2arc/): Convert eLabFTW experiments to into structured ARCs
-* [elab-sample-tracking](https://github.com/wanghao-github/elab-sample-tracking): A lightweight Flask-based web application for tracking sample provenance and collaboration history in eLabFTW.
-* [Rotor Management System](https://github.com/yufewu/rotor_management_elabftw/): A simple and intuitive web-based application for managing laboratory inventories (solid-state NMR rotors) integrated with eLabFTW as backend database.
-* [eLabFTW Extensions WebApp](https://elabftw-extensions.tools.coscine.dev/): A Streamlit web app for tools and extensions that employ the eLabFTW API, currently featuring an `.ics` file upload to eLabFTW's scheduler. Feel free to [contribute more extensions](https://gitlab.git.nrw/eln-rwth/elabftw-extensions).
-* [elabftw-gdpr](https://github.com/harrytyp/elabftw-gdpr): Compiles a report of the personal data stored about a user for EU GDPR Art. 15 Data Subject Access Requests
-* [Galaxy integration](https://galaxyproject.org/news/2025-04-02-elabftw-integration/): Bring data to Galaxy straight from the lab.
-* [eLabFTW MCP adapter](https://bitbucket.org/grahampheath/elabftw-mcp): an unofficial MCP server for experiment operations and image attachments through eLabFTW API v2.
-* [elabmcp](https://github.com/tum-research-data-hub/elabmcp): another unofficial MCP server for eLabFTW API v2, also covering items, templates, steps, links and tags.
-* [elabftw-toolkit](https://github.com/jasri-jp/elabftw-toolkit): a Python toolkit for eLabFTW API v2 (create from templates, read/write extra fields, attach files, links, permissions, locks) with dry runs and schema checks, MaiML (JIS K 0200) export, and an MCP server with a read-only mode. Developed at JASRI (SPring-8).
-
-### Deprecated projects using retired api v1
-* [din14970/elabftwqrprint](https://github.com/din14970/elabftwqrprint): python library to print QR codes from database objects
-* [shabihsherjeel/nionswift_elabftw_plugin](https://github.com/shabihsherjeel/nionswift_elabftw_plugin): python plugin for [Nionswift](https://github.com/nion-software/nionswift)
-* [iam-cms/elabapy-cli](https://gitlab.com/iam-cms/workflows/extra-nodes/elabapy-cli): command line interface for eLabFTW API
-* [Elab::Client](https://metacpan.org/pod/ELab::Client): perl module for eLab API by Andreas K. Hüttel
-* [LabView client](https://www.vipm.io/package/plasmapper_lib_pl_elabftw_client/): LabView client library by @plasmapper
-* [Matlab client](https://github.com/baillon/eLabAPI): Matlab package to facilitate working with eLabFTW API
-
-
-## Unofficial documentation
-
-* [TU Graz support page](https://www.tugraz.at/sites/rdm/tools/elabftw/elabftw-support)
-* [HeFDI eLabFTW Tutorials](https://ilias.uni-marburg.de/goto.php?target=crs_3174359&client_id=UNIMR)
-
-## Contributors
-
-<a href="https://github.com/elabftw/elabftw/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=elabftw/elabftw" />
-</a>
-
-Made with [contrib.rocks](https://contrib.rocks).
-
-## <3
-
-Thank you for using **eLabFTW**. I hope it will bring happiness to your lab ;)
+- **Upstream repository:** [github.com/elabftw/elabftw](https://github.com/elabftw/elabftw)
+- **Official website & docs:** [elabftw.net](https://www.elabftw.net) | [doc.elabftw.net](https://doc.elabftw.net)
+- **License:** GNU AGPL-3.0-or-later (see [`LICENSE`](./LICENSE))
+- **Trademark:** eLabFTW® is a registered trademark of Deltablot SASU. This fork is an independent customization and is not officially affiliated with or endorsed by Deltablot.
+- **Security:** See [`SECURITY.md`](./SECURITY.md).
