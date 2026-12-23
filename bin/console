@@ -113,5 +113,6 @@ $Application->add(new PruneEntries());
 $Application->add(new CheckUploads());
 $Application->add(new MigrateUploads());
 $Application->add(new ExperimentsTimestamp());
+$Application->add(new SecurityAudit());
 
 $Application->run();

@@ -42,6 +42,7 @@ enum ApiEndpoint: string
     case Items = 'items';
     case ItemsTypes = 'items_types';
     case Reports = 'reports';
+    case SecurityAudit = 'security_audit';
     case StorageUnits = 'storage_units';
 
     // @deprecated

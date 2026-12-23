@@ -71,6 +71,7 @@ use Elabftw\Models\RequestActions;
 use Elabftw\Models\Reactions;
 use Elabftw\Models\ResourcesCategories;
 use Elabftw\Models\Scheduler;
+use Elabftw\Models\SecurityAudit;
 use Elabftw\Models\SigKeys;
 use Elabftw\Models\StepGroups;
 use Elabftw\Models\Steps;
@@ -433,6 +434,7 @@ final class Apiv2Controller extends AbstractApiController
             ApiEndpoint::GhsStatements => new GhsStatements(),
             ApiEndpoint::Graph => new Graph($this->requester),
             ApiEndpoint::Reports => new ReportsHandler($this->requester),
+            ApiEndpoint::SecurityAudit => new SecurityAudit($this->requester),
             ApiEndpoint::StorageUnits => new StorageUnits($this->requester, Config::getConfig()->configArr['inventory_require_edit_rights'] === '1', $this->id),
             // Temporary informational endpoint, can be removed in 5.2
             ApiEndpoint::TeamTags => throw new ImproperActionException('Use api/v2/teams/current/tags endpoint instead.'),

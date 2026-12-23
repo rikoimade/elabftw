@@ -94,6 +94,8 @@ components:
       $ref: './components/schemas/apikey.yaml'
     audit_log:
       $ref: './components/schemas/audit_log.yaml'
+    security_audit:
+      $ref: './components/schemas/security_audit.yaml'
     changelog:
       $ref: './components/schemas/changelog.yaml'
     compound:
@@ -246,6 +248,10 @@ paths:
   # AUDIT LOGS
   /audit_logs:
     $ref: './paths/audit_logs.yaml'
+
+  # SECURITY AUDIT
+  /security_audit:
+    $ref: './paths/security_audit.yaml'
 
   # COMPOUNDS
   /compounds:

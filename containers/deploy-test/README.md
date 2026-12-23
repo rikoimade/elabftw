@@ -71,7 +71,27 @@ foreach (["one-north" => "172.20.69.81", "two-north" => "172.20.69.69", "three-n
 '
 ```
 
-## 4. Switching from self-signed TLS to a reverse proxy
+## 4. Self Vulnerability & Security Scanning
+
+No GitHub Actions or host security tools are required. You can scan the live deployment from three places:
+
+1. **Sysconfig Web UI**: sign in as Sysadmin → **Sysconfig → Security Audit** → click **Run Security Audit** (toggle **Include online CVE lookup** to query Packagist & OSV.dev, and optionally download the JSON report).
+2. **CLI inside the container**:
+   ```bash
+   docker exec elabftw-test bin/console security:audit
+   # Offline posture-only scan (air-gapped safe):
+   docker exec elabftw-test bin/console security:audit --offline
+   # Machine-readable JSON or severity gate:
+   docker exec elabftw-test bin/console security:audit --json --fail-on=high
+   ```
+3. **Pre/post-deploy server script** (git secret hygiene + static check + runtime/CVE audit + optional containerized Trivy OS/layer scan):
+   ```bash
+   ./scan.sh
+   # Include Trivy container image OS & package CVE scan:
+   ./scan.sh --image elabftw-custom:local
+   ```
+
+## 5. Switching from self-signed TLS to a reverse proxy
 
 If you later put Caddy, Nginx, or Traefik in front of the server:
 

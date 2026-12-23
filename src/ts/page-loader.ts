@@ -59,6 +59,13 @@ if (document.getElementById('audit-logs-table')) {
   );
 }
 
+if (document.getElementById('security-audit-panel')) {
+  void import(
+    /* webpackChunkName: 'security-audit' */
+    './security-audit'
+  );
+}
+
 if (document.getElementById('compounds-table')) {
   void import(
     /* webpackChunkName: 'compounds-table' */

@@ -128,6 +128,7 @@
   <li><button type='button' class='btn btn-transparent' data-action='switch-tab' data-tabtarget='12'>LDAP</button></li>
   <li><button type='button' class='btn btn-transparent' data-action='switch-tab' data-tabtarget='13'>{{ 'External auth'|trans }}</button></li>
   <li><button type='button' class='btn btn-transparent' data-action='switch-tab' data-tabtarget='14'>{{ 'Audit Logs'|trans }}</button></li>
+  <li><button type='button' class='btn btn-transparent' data-action='switch-tab' data-tabtarget='15'>{{ 'Security Audit'|trans }}</button></li>
 </ul>
 
 {% include 'loading-spinner.html' %}
@@ -1253,6 +1254,14 @@
   <div class='pl-3 mb-5'>
     <p>{{ 'This table lists the most recent events recorded in the application and worth keeping a trace of.'|trans }}</p>
     <div id='audit-logs-table'></div>
+  </div>
+</div>
+
+{# TAB 15: SECURITY AUDIT #}
+<div data-tabcontent='15' hidden>
+  <h2 class='mb-3 p-2 pl-3 section-title'>{{ 'Self Security & Vulnerability Scanner'|trans }}</h2>
+  <div class='pl-3 mb-5'>
+    <div id='security-audit-panel'></div>
   </div>
 </div>
 

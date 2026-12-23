@@ -1,0 +1,80 @@
+type: object
+properties:
+  generated_at:
+    type: string
+    format: date-time
+  version:
+    type: string
+  php_version:
+    type: string
+  online_cve_checked:
+    type: boolean
+  score:
+    type: integer
+    minimum: 0
+    maximum: 100
+  summary:
+    type: object
+    properties:
+      posture:
+        type: object
+      dependencies:
+        type: object
+  posture:
+    type: array
+    items:
+      type: object
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+        severity:
+          type: string
+          enum: [critical, high, medium, low, info, unknown]
+        status:
+          type: string
+          enum: [pass, warn, fail]
+        title:
+          type: string
+        summary:
+          type: string
+        remediation:
+          type: string
+  dependencies:
+    type: object
+    properties:
+      online_checked:
+        type: boolean
+      lockfiles:
+        type: object
+      summary:
+        type: object
+      errors:
+        type: array
+        items:
+          type: string
+      advisories:
+        type: array
+        items:
+          type: object
+          properties:
+            ecosystem:
+              type: string
+            scope:
+              type: string
+              enum: [runtime, build, dev]
+            package:
+              type: string
+            installed_version:
+              type: string
+            id:
+              type: string
+            severity:
+              type: string
+            title:
+              type: string
+            affected_versions:
+              type: string
+            url:
+              type: string

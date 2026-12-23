@@ -1,0 +1,25 @@
+get:
+  tags:
+    - Security Audit
+  summary: Run built-in self security posture and dependency CVE audit
+  description: Sysadmin-only endpoint returning runtime configuration hardening checks and optional live Packagist/OSV.dev dependency vulnerability findings.
+  operationId: get-security-audit
+  parameters:
+    - in: query
+      name: online
+      required: false
+      schema:
+        type: boolean
+        default: false
+      description: Set to 1 or true to query Packagist and OSV.dev for known dependency CVEs.
+  responses:
+    '200':
+      description: Security audit report
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas/security_audit.yaml'
+    '401':
+      $ref: '../components/responses/Unauthorized.yaml'
+    '403':
+      $ref: '../components/responses/Forbidden.yaml'
