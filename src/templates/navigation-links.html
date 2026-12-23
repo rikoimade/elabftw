@@ -90,7 +90,7 @@
           {% endfor %}
         </div>
       </div>
-      {% set tools = {'compounds.php': ['Compounds'|trans, 'fa-flask'], 'syc.php': ['OpenCloning'|trans, 'fa-dna'], 'inventory.php': ['Inventory'|trans, 'fa-warehouse']} %}
+      {% set tools = {'materials.php': ['Materials tools'|trans, 'fa-atom'], 'compounds.php': ['Compounds'|trans, 'fa-flask'], 'syc.php': ['OpenCloning'|trans, 'fa-dna'], 'inventory.php': ['Inventory'|trans, 'fa-warehouse']} %}
       {% set groupActive = scriptName in tools|keys %}
       <div class='nav-item dropdown'>
         {{ nav.disclosure('navToolsDropdown', 'navToolsDropdown-items', 'Tools'|trans, 'fa-wrench', groupActive) }}

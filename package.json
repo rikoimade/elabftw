@@ -161,7 +161,7 @@
     "psalm": "composer run-script psalm",
     "security:audit": "php bin/console security:audit",
     "security:static": "php src/tools/security-static-check.php",
-    "security:taint": "./vendor/bin/psalm --no-progress -c=src/tools/psalm.xml --taint-analysis src/Models/SecurityAudit.php src/Services/SecurityAuditService.php src/Models/Chat.php src/Models/Folders.php src/Models/Graph.php src/Controllers/SwitchTeamController.php",
+    "security:taint": "./vendor/bin/psalm --no-progress -c=src/tools/psalm.xml --taint-analysis src/Models/SecurityAudit.php src/Services/SecurityAuditService.php src/Services/MaterialsCalculator.php src/Models/Chat.php src/Models/Folders.php src/Models/Graph.php src/Controllers/SwitchTeamController.php",
     "static": "composer run-script psalm && composer run-script phpstan",
     "test": "tests/run.sh",
     "test:clean": "rm -rf tests/_output/*",

@@ -16,6 +16,7 @@
       <a class='help-toc-pill' href='#experiments-vs-resources'><i class='fas fa-flask fa-fw' aria-hidden='true'></i>{{ 'Experiments vs Resources'|trans }}</a>
       <a class='help-toc-pill' href='#folders'><i class='fas fa-folder-tree fa-fw' aria-hidden='true'></i>{{ 'Folders'|trans }}</a>
       <a class='help-toc-pill' href='#relation-graph'><i class='fas fa-diagram-project fa-fw' aria-hidden='true'></i>{{ 'Relation graph'|trans }}</a>
+      <a class='help-toc-pill' href='#materials-tools'><i class='fas fa-atom fa-fw' aria-hidden='true'></i>{{ 'Materials tools'|trans }}</a>
       <a class='help-toc-pill' href='#lab-assistant'><i class='fas fa-wand-magic-sparkles fa-fw' aria-hidden='true'></i>{{ 'Lab Assistant'|trans }}</a>
       <a class='help-toc-pill' href='#shortcuts'><i class='fas fa-keyboard fa-fw' aria-hidden='true'></i>{{ 'Shortcuts'|trans }}</a>
       <a class='help-toc-pill' href='#security'><i class='fas fa-shield-halved fa-fw' aria-hidden='true'></i>{{ 'Security'|trans }}</a>
@@ -73,6 +74,29 @@
         <li><strong>{{ 'Edit & reverse wires'|trans }}</strong>: {{ 'Click any edge to inspect, reverse direction, or remove the link in the inspector pane.'|trans }}</li>
         <li><strong>{{ 'Local entry graph'|trans }}</strong>: {{ 'Open the Local Relation Graph collapsible block on any Experiment or Resource page to see its immediate neighborhood.'|trans }}</li>
       </ul>
+    </section>
+
+    {# 4b. MATERIALS SCIENCE TOOLS #}
+    <section id='materials-tools' class='help-card help-card-wide'>
+      <h3><i class='fas fa-atom fa-fw' aria-hidden='true'></i>{{ 'Materials Science Tools'|trans }}</h3>
+      <p>{{ 'Built-in calculators, crystal viewers, and data plotting tailored for materials research.'|trans }} <a href='materials.php'>{{ 'Open Materials tools'|trans }} &rarr;</a></p>
+      <div class='help-two-col'>
+        <div>
+          <h4>{{ 'Workbench & Lab Assistant Calculators'|trans }}</h4>
+          <ul>
+            <li><strong>{{ 'Formula & Precursor Batch'|trans }}</strong>: {{ 'Parse oxides, alloys, perovskites, and hydrates (e.g. LiNi0.8Mn0.1Co0.1O2, CuSO4·5H2O), compute at.% / wt.%, weigh precursors with purity and excess %, and copy Markdown tables into experiments.'|trans }}</li>
+            <li><strong>{{ 'XRD, Lattice & Units'|trans }}</strong>: {{ 'Bragg 2θ ↔ d-spacing, Scherrer crystallite size, cubic/tetragonal/hexagonal/orthorhombic d(hkl) reflection generator, eV ↔ nm ↔ cm⁻¹ ↔ THz converter, and thin-film Rs ↔ ρ.'|trans }}</li>
+            <li><strong>{{ 'Deterministic Chat Tools'|trans }}</strong>: {{ 'Lab Assistant uses verified server-side calculators in both LLM and offline modes (e.g. molar mass of BaTiO3, bragg 2theta 28.44 fwhm 0.25, convert 532 nm).'|trans }}</li>
+          </ul>
+        </div>
+        <div>
+          <h4>{{ 'In-Entry Crystal Viewer & Data Plotter'|trans }}</h4>
+          <ul>
+            <li><strong>{{ 'Crystal Structure Preview (.cif, .vasp, .xyz)'|trans }}</strong>: {{ 'Attached crystal files render with Ball & Stick default, unit-cell box toggle, 1×1×1 to 3×3×3 supercell replication, and parsed lattice parameters (a, b, c, α, β, γ, V, space group).'|trans }}</li>
+            <li><strong>{{ 'Characterization Data Plotter (.csv, .tsv, .xy, .dat, .txt)'|trans }}</strong>: {{ 'Plot and overlay XRD, UV-Vis/PL, Raman, FTIR, XPS, TGA/DSC, or I-V attachments directly inside entries or in Materials tools, with waterfall offset, log/reverse axes, peak detection, Bragg d-spacing, and PNG export.'|trans }}</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     {# 5. LAB ASSISTANT CHAT #}

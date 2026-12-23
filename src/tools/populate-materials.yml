@@ -1,0 +1,435 @@
+###
+# Materials Science Research Demo Seeder for eLabFTW
+#
+# Usage (inside container):
+#   docker exec elabftw bin/init db:populate src/tools/populate-materials.yml -y --fast
+#
+# Zero schema changes — uses standard eLabFTW tables and metadata extra_fields.
+
+skip_confirm: false
+generate_random_experiments: false
+generate_random_resources: false
+
+config:
+  admin_validate: 0
+  anon_users: 1
+  login_tries: 10
+
+inventory:
+  - Building 1 | Level 2 | Wet Synthesis Lab | Fume Hood A
+  - Building 1 | Level 2 | Wet Synthesis Lab | Argon Glovebox 1
+  - Building 1 | Level 2 | Furnace Room | Tube Furnace Bank
+  - Building 1 | Level 3 | Cleanroom | Deposition Bay
+  - Building 1 | Level 3 | Characterization Suite | XRD Room
+  - Building 1 | Level 3 | Characterization Suite | SEM & XPS Room
+  - Building 1 | Basement | Chemical Store | Oxidizers & Carbonates
+
+teams:
+  # 1 - Functional Oxides & Battery Lab
+  - name: Functional Oxides & Battery Lab
+    orgid: IMRE-FO
+    onboarding_email_active: 0
+    users:
+      - email: toto@yopmail.com
+        password: totototototo
+        firstname: Toto
+        lastname: Sysadmin
+        orgid: imre_sysadmin
+        api_key: apiKey4Test
+        create_experiments: true
+        create_items: true
+        can_manage_compounds: 1
+        can_manage_inventory_locations: 1
+        user_preferences:
+          orderby: lastchange
+
+      - email: lin.wei@materials.local
+        password: testPassword
+        firstname: Wei
+        lastname: Lin
+        create_experiments: true
+        create_items: true
+        create_templates: true
+
+      - email: priya.nair@materials.local
+        password: testPassword
+        firstname: Priya
+        lastname: Nair
+        create_experiments: true
+        create_items: true
+
+      - email: demo@elabftw.net
+        password: testPassword
+        firstname: Demo
+        lastname: Researcher
+        create_experiments: true
+        create_items: true
+
+    experiments_categories:
+      - name: Solid-State Synthesis
+      - name: Thin Film Deposition
+      - name: XRD Characterization
+      - name: Electrochemistry
+      - name: Microscopy (SEM/TEM)
+      - name: Spectroscopy (XPS/Raman)
+
+    resources_categories:
+      - name: Sample / Wafer
+      - name: Precursor Chemical
+      - name: Substrate
+      - name: Instrument
+
+    items_status:
+      - name: Operational
+      - name: In stock
+      - name: Characterized
+      - name: Under testing
+      - name: Need to reorder
+      - name: Maintenance mode
+      - name: Archived
+
+    templates:
+      - title: Solid-State Synthesis & Sintering
+        category: Solid-State Synthesis
+        tags:
+          - synthesis
+          - solid-state
+        body: |
+          <h2>Objective & Target Phase</h2>
+          <p>Target composition, stoichiometry, and intended crystal structure.</p>
+          <h2>Precursor Weighing</h2>
+          <p>Use <strong>Tools → Materials tools → Formula &amp; Batch</strong> to compute stoichiometric masses and paste the recipe table here.</p>
+          <h2>Milling &amp; Thermal Profile</h2>
+          <ul>
+            <li>Ball milling medium &amp; duration:</li>
+            <li>Calcination ramp / dwell / cooling:</li>
+            <li>Sintering temperature &amp; atmosphere:</li>
+          </ul>
+          <h2>Observations &amp; Yield</h2>
+          <p>Pellet density, color, mass loss, and next characterization steps.</p>
+        metadata: |
+          {
+            "elabftw": {
+              "extra_fields_groups": [
+                {"id": 1, "name": "Composition & Batch"},
+                {"id": 2, "name": "Thermal Processing"}
+              ]
+            },
+            "extra_fields": {
+              "Target formula": {"type": "text", "value": "", "group_id": 1, "required": true},
+              "Batch mass": {"type": "number", "value": "", "unit": "g", "units": ["g", "mg"], "group_id": 1},
+              "Calcination temperature": {"type": "number", "value": "", "unit": "°C", "units": ["°C", "K"], "group_id": 2},
+              "Sintering temperature": {"type": "number", "value": "", "unit": "°C", "units": ["°C", "K"], "group_id": 2},
+              "Dwell time": {"type": "number", "value": "", "unit": "h", "units": ["h", "min"], "group_id": 2},
+              "Atmosphere": {"type": "select", "value": "Air", "options": ["Air", "O2", "Ar", "N2", "5% H2/Ar", "Vacuum"], "group_id": 2}
+            }
+          }
+
+      - title: Thin Film Deposition Log
+        category: Thin Film Deposition
+        tags:
+          - thin-film
+          - deposition
+        body: |
+          <h2>Deposition Summary</h2>
+          <p>Substrate cleaning, chamber conditioning, and target pre-sputtering / pre-ablation notes.</p>
+          <h2>Process Parameters</h2>
+          <p>Record pressure, gas flows, power/fluence, substrate heater temperature, and deposition time.</p>
+          <h2>Post-Deposition Check</h2>
+          <p>Visual uniformity, profilometry / XRR thickness, and 4-point probe sheet resistance.</p>
+        metadata: |
+          {
+            "elabftw": {
+              "extra_fields_groups": [
+                {"id": 1, "name": "Film & Substrate"},
+                {"id": 2, "name": "Chamber Conditions"}
+              ]
+            },
+            "extra_fields": {
+              "Film composition": {"type": "text", "value": "", "group_id": 1, "required": true},
+              "Deposition method": {"type": "select", "value": "RF Sputtering", "options": ["RF Sputtering", "DC Sputtering", "PLD", "ALD", "Spin-Coating", "Thermal Evaporation"], "group_id": 1},
+              "Substrate": {"type": "text", "value": "Si(100) / 300 nm SiO2", "group_id": 1},
+              "Target thickness": {"type": "number", "value": "", "unit": "nm", "units": ["nm", "µm"], "group_id": 1},
+              "Substrate temperature": {"type": "number", "value": "", "unit": "°C", "units": ["°C"], "group_id": 2},
+              "Working pressure": {"type": "number", "value": "", "unit": "mTorr", "units": ["mTorr", "Pa", "mbar"], "group_id": 2}
+            }
+          }
+
+      - title: XRD Characterization Record
+        category: XRD Characterization
+        tags:
+          - XRD
+          - crystallography
+        body: |
+          <h2>Scan Configuration</h2>
+          <p>Attach raw <code>.xy</code> / <code>.csv</code> diffraction scan and reference <code>.cif</code> file to use the inline Data Plotter and 3D Crystal Viewer.</p>
+          <h2>Phase Identification &amp; Peak Analysis</h2>
+          <p>Record major reflections (hkl), d-spacing, lattice parameters, and Scherrer crystallite size.</p>
+        metadata: |
+          {
+            "extra_fields": {
+              "X-ray anode": {"type": "select", "value": "Cu Kα (1.54184 Å)", "options": ["Cu Kα (1.54184 Å)", "Cu Kα1 (1.54060 Å)", "Co Kα (1.79026 Å)", "Mo Kα (0.71073 Å)"]},
+              "2θ start": {"type": "number", "value": "10", "unit": "°", "units": ["°"]},
+              "2θ end": {"type": "number", "value": "80", "unit": "°", "units": ["°"]},
+              "Step size": {"type": "number", "value": "0.02", "unit": "°", "units": ["°"]},
+              "Primary phase": {"type": "text", "value": ""},
+              "Crystallite size (Scherrer)": {"type": "number", "value": "", "unit": "nm", "units": ["nm"]}
+            }
+          }
+
+    items_types:
+      - name: Sample / Wafer
+        category: Sample / Wafer
+        metadata: |
+          {
+            "extra_fields": {
+              "Composition": {"type": "text", "value": "", "required": true},
+              "Sample form": {"type": "select", "value": "Thin film", "options": ["Thin film", "Sintered pellet", "Powder", "Single crystal", "Coin cell"]},
+              "Substrate": {"type": "text", "value": ""},
+              "Thickness": {"type": "number", "value": "", "unit": "nm", "units": ["nm", "µm", "mm"]},
+              "Storage location": {"type": "text", "value": "Dry cabinet A2"}
+            }
+          }
+
+      - name: Precursor Chemical
+        category: Precursor Chemical
+        metadata: |
+          {
+            "extra_fields": {
+              "Chemical formula": {"type": "text", "value": "", "required": true},
+              "Purity": {"type": "number", "value": "99.5", "unit": "%", "units": ["%"]},
+              "CAS number": {"type": "text", "value": ""},
+              "Supplier": {"type": "text", "value": ""},
+              "Lot number": {"type": "text", "value": ""},
+              "Storage": {"type": "select", "value": "Dry cabinet", "options": ["Dry cabinet", "Argon glovebox", "Desiccator", "Ambient shelf", "Refrigerator (4 °C)"]}
+            }
+          }
+
+      - name: Substrate
+        category: Substrate
+        metadata: |
+          {
+            "extra_fields": {
+              "Material": {"type": "text", "value": "", "required": true},
+              "Orientation": {"type": "text", "value": "(100)"},
+              "Dimensions": {"type": "text", "value": "10 x 10 x 0.5 mm"},
+              "Polish": {"type": "select", "value": "One-side polished", "options": ["One-side polished", "Double-side polished"]}
+            }
+          }
+
+      - name: Instrument
+        category: Instrument
+        metadata: |
+          {
+            "extra_fields": {
+              "Technique": {"type": "select", "value": "XRD", "options": ["XRD", "SEM / EDX", "XPS", "Raman", "UV-Vis / PL", "PLD / Sputtering", "TGA / DSC", "Potentiostat"]},
+              "Location": {"type": "text", "value": "Characterization Suite"},
+              "Source / Wavelength": {"type": "text", "value": ""},
+              "Status": {"type": "select", "value": "Operational", "options": ["Operational", "Calibration due", "Maintenance"]}
+            }
+          }
+
+    items:
+      - title: Bruker D8 Advance XRD
+        category: Instrument
+        is_bookable: 1
+        body: '<p>Bragg-Brentano powder &amp; thin-film diffractometer with Cu Kα radiation (λ = 1.54184 Å) and LynxEye XE-T detector.</p>'
+        metadata: '{"extra_fields": {"Technique": {"type": "select", "value": "XRD"}, "Location": {"type": "text", "value": "Characterization Suite — XRD Room"}, "Source / Wavelength": {"type": "text", "value": "Cu Kα (1.54184 Å)"}}}'
+
+      - title: JEOL JSM-7600F Field-Emission SEM
+        category: Instrument
+        is_bookable: 1
+        body: '<p>High-resolution FE-SEM with Oxford Instruments EDX detector for cross-section thickness and elemental mapping.</p>'
+        metadata: '{"extra_fields": {"Technique": {"type": "select", "value": "SEM / EDX"}, "Location": {"type": "text", "value": "Characterization Suite — SEM Room"}}}'
+
+      - title: AJA Orion 8 RF/DC Magnetron Sputterer
+        category: Instrument
+        is_bookable: 1
+        body: '<p>Multi-target confocal magnetron sputtering system with 800 °C substrate heater and Ar/O2 mass flow controllers.</p>'
+        metadata: '{"extra_fields": {"Technique": {"type": "select", "value": "PLD / Sputtering"}, "Location": {"type": "text", "value": "Cleanroom — Deposition Bay"}}}'
+
+      - title: Li2CO3 (99.9% battery grade, Lot L2601)
+        category: Precursor Chemical
+        metadata: '{"extra_fields": {"Chemical formula": {"type": "text", "value": "Li2CO3"}, "Purity": {"type": "number", "value": "99.9", "unit": "%"}, "CAS number": {"type": "text", "value": "554-13-2"}, "Storage": {"type": "text", "value": "Dry cabinet"}}}'
+
+      - title: BaCO3 (99.5%, Lot B2604)
+        category: Precursor Chemical
+        metadata: '{"extra_fields": {"Chemical formula": {"type": "text", "value": "BaCO3"}, "Purity": {"type": "number", "value": "99.5", "unit": "%"}, "CAS number": {"type": "text", "value": "513-77-9"}}}'
+
+      - title: TiO2 Anatase Nanopowder (99.7%, Lot T2602)
+        category: Precursor Chemical
+        metadata: '{"extra_fields": {"Chemical formula": {"type": "text", "value": "TiO2"}, "Purity": {"type": "number", "value": "99.7", "unit": "%"}, "CAS number": {"type": "text", "value": "1317-70-0"}}}'
+
+      - title: SrTiO3 (001) Single-Crystal Substrate (10×10 mm)
+        category: Substrate
+        metadata: '{"extra_fields": {"Material": {"type": "text", "value": "SrTiO3"}, "Orientation": {"type": "text", "value": "(001)"}, "Dimensions": {"type": "text", "value": "10 x 10 x 0.5 mm"}}}'
+
+      - title: Sample BTO-2026-04 (BaTiO3 Thin Film on STO)
+        category: Sample / Wafer
+        metadata: '{"extra_fields": {"Composition": {"type": "text", "value": "BaTiO3"}, "Sample form": {"type": "text", "value": "Thin film"}, "Substrate": {"type": "text", "value": "SrTiO3 (001)"}, "Thickness": {"type": "number", "value": "120", "unit": "nm"}}}'
+
+      - title: Sample NMC811-2026-09 (LiNi0.8Mn0.1Co0.1O2 Cathode Powder)
+        category: Sample / Wafer
+        metadata: '{"extra_fields": {"Composition": {"type": "text", "value": "LiNi0.8Mn0.1Co0.1O2"}, "Sample form": {"type": "text", "value": "Powder"}}}'
+
+    experiments:
+      - title: Solid-State Synthesis of LiNi0.8Mn0.1Co0.1O2 (Batch NMC811-2026-09)
+        category: Solid-State Synthesis
+        user: 1
+        tags:
+          - NMC811
+          - cathode
+          - solid-state
+          - O2-sintering
+        body: |
+          <h2>Objective</h2>
+          <p>Synthesize a 10 g batch of layered $\ce{LiNi_{0.8}Mn_{0.1}Co_{0.1}O2}$ ($M = 97.28\ \text{g/mol}$) with 5 mol% Li excess to compensate volatilization during 780 °C O₂ calcination.</p>
+          <h2>Precursor Recipe (10.0 g target = 102.80 mmol)</h2>
+          <table border="1" style="border-collapse: collapse; width: 100%;">
+            <thead>
+              <tr><th>Precursor</th><th>Supplies</th><th>Purity (%)</th><th>Excess (%)</th><th>Weigh (g)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Li₂CO₃</td><td>Li</td><td>99.9</td><td>5.0</td><td>3.9912</td></tr>
+              <tr><td>NiO</td><td>Ni</td><td>99.5</td><td>0.0</td><td>6.1733</td></tr>
+              <tr><td>MnO₂</td><td>Mn</td><td>99.0</td><td>0.0</td><td>0.9027</td></tr>
+              <tr><td>Co₃O₄</td><td>Co</td><td>99.5</td><td>0.0</td><td>0.8292</td></tr>
+            </tbody>
+          </table>
+          <h2>Thermal Profile</h2>
+          <p>Pre-calcined at 480 °C for 5 h, then sintered at 780 °C for 12 h under flowing O₂ (150 sccm, 3 °C/min ramp).</p>
+        step_groups:
+          - title: Synthesis & Calcination
+            steps:
+              - Dry precursors at 120 °C overnight and weigh inside dry room.
+              - Ball-mill in ethanol with ZrO2 media at 300 rpm for 4 h.
+              - Dry slurry at 80 °C and sieve through 200-mesh screen.
+              - Calcine in alumina boat at 780 °C for 12 h under flowing O2.
+              - Transfer sintered powder to argon glovebox and collect XRD aliquot.
+        items_links:
+          - 4
+          - 9
+
+      - title: RF Sputtering of Epitaxial BaTiO3 on SrTiO3(001) (BTO-2026-04)
+        category: Thin Film Deposition
+        user: 1
+        tags:
+          - BaTiO3
+          - thin-film
+          - sputtering
+          - ferroelectric
+        body: |
+          <h2>Deposition Conditions</h2>
+          <p>Deposited 120 nm $\ce{BaTiO3}$ thin film on $\ce{SrTiO3(001)}$ at 680 °C, 10 mTorr (Ar:O₂ = 4:1), 80 W RF power, 45 min deposition time.</p>
+          <h2>Post-Deposition Characterization</h2>
+          <p>Cool down in 300 Torr O₂ at 5 °C/min to minimize oxygen vacancies. Out-of-plane (002) XRD peak measured at $2\theta = 44.82^\circ$ ($c = 4.041\ \text{Å}$).</p>
+        items_links:
+          - 3
+          - 7
+          - 8
+
+      - title: XRD Phase Verification — BaTiO3 & NMC811 Samples
+        category: XRD Characterization
+        user: 1
+        tags:
+          - XRD
+          - Bragg
+          - Scherrer
+          - BaTiO3
+          - NMC811
+        body: |
+          <h2>Diffraction Summary (Cu Kα₁, λ = 1.54060 Å)</h2>
+          <p>Bragg relation: $n\lambda = 2d\sin\theta$, Scherrer size: $D = \frac{K\lambda}{\beta\cos\theta}$.</p>
+          <ul>
+            <li><strong>BTO-2026-04</strong>: Pure c-axis oriented tetragonal phase; (001) at $21.98^\circ$, (002) at $44.82^\circ$ ($d_{002} = 2.020\ \text{Å}$).</li>
+            <li><strong>NMC811-2026-09</strong>: Well-ordered $R\bar{3}m$ layered phase with clear (006)/(102) and (108)/(110) splitting and $I_{003}/I_{104} = 1.42$.</li>
+          </ul>
+        experiments_links:
+          - 1
+          - 2
+        items_links:
+          - 1
+          - 8
+          - 9
+
+    events:
+      - item: Bruker D8 Advance XRD
+        title: NMC811 & BTO theta-2theta scans
+        start: next Monday 10:00
+        end: next Monday 12:00
+      - item: JEOL JSM-7600F Field-Emission SEM
+        title: BTO-2026-04 cross-section thickness imaging
+        start: next Wednesday 14:00
+        end: next Wednesday 16:00
+
+  # 2 - Perovskite & Optoelectronics Group
+  - name: Perovskite & Optoelectronics Group
+    orgid: IMRE-PO
+    onboarding_email_active: 0
+    users:
+      - email: mei.chen@materials.local
+        password: testPassword
+        firstname: Mei
+        lastname: Chen
+        create_experiments: true
+        create_items: true
+        create_templates: true
+
+    experiments_categories:
+      - name: Solution Processing
+      - name: Optical Spectroscopy (PL / UV-Vis)
+      - name: Device Fabrication (Solar / LED)
+
+    resources_categories:
+      - name: Sample / Device
+      - name: Precursor Chemical
+      - name: Instrument
+
+    items:
+      - title: CsPbI2Br Film (Sample PVK-2026-12)
+        category: Sample / Device
+        body: '<p>Spin-coated CsPbI2Br perovskite absorber annealed at 160 °C for 10 min in N2 glovebox. Optical bandgap ~1.91 eV (649 nm).</p>'
+      - title: Ocean Insight PL & UV-Vis Spectrophotometer
+        category: Instrument
+        is_bookable: 1
+
+    experiments:
+      - title: Bandgap & PL Analysis of CsPbI2Br Absorber (PVK-2026-12)
+        category: Optical Spectroscopy (PL / UV-Vis)
+        user: 1
+        tags:
+          - perovskite
+          - CsPbI2Br
+          - PL
+          - UV-Vis
+        body: |
+          <h2>Optical Results</h2>
+          <p>Steady-state photoluminescence peak observed at $\lambda = 648.5\ \text{nm}$ ($E_g \approx 1.912\ \text{eV}$, $15\,420\ \text{cm}^{-1}$), FWHM = 24 nm.</p>
+        items_links:
+          - 1
+          - 2
+
+  # 3 - Characterization Core Facility
+  - name: Characterization Core Facility
+    orgid: IMRE-CCF
+    onboarding_email_active: 0
+    users:
+      - email: facility.manager@materials.local
+        password: testPassword
+        firstname: Alex
+        lastname: Tan
+        create_experiments: true
+        create_items: true
+
+    resources_categories:
+      - name: Shared Instrument
+
+    items:
+      - title: Thermo Scientific K-Alpha XPS
+        category: Shared Instrument
+        is_bookable: 1
+        body: '<p>Monochromated Al Kα (1486.6 eV) X-ray photoelectron spectrometer with Ar+ cluster ion gun for depth profiling.</p>'
+      - title: Renishaw inVia Confocal Raman Microscope
+        category: Shared Instrument
+        is_bookable: 1
+        body: '<p>532 nm (2.33 eV) and 785 nm (1.58 eV) excitation lasers with 1800 l/mm and 1200 l/mm gratings.</p>'

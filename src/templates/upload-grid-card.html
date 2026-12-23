@@ -44,35 +44,50 @@
         <i class='fas fa-file-alt thumb rounded mx-auto d-block text-center' aria-hidden='true'></i>
       </span>
 
-    {# MOLECULES #}
+    {# MOLECULES & CRYSTALS #}
     {% elseif ext in constant('Elabftw\\Elabftw\\Extensions::MOLECULE') %}
-      {# build control dropdown to change the representation style #}
-      <div style='padding-bottom: 5px' class='btn-group'>
-        <button type='button'
-          class='btn btn-secondary btn-xs dropdown-toggle'
-          data-toggle='dropdown'
-          aria-haspopup='true'
-          aria-expanded='false'>{{ 'Style'|trans }} <span class='caret'></span>
-        </button>
+      {% set moldivId = '3Dmol_' ~ upload.id %}
+      {% set isCrystal = ext in ['cif', 'mcif', 'vasp'] %}
+      {# build control toolbar to change representation style, supercell, and unit cell #}
+      <div class='crystal-viewer-toolbar'>
+        <div class='btn-group'>
+          <button type='button'
+            class='btn btn-secondary btn-xs dropdown-toggle'
+            data-toggle='dropdown'
+            aria-haspopup='true'
+            aria-expanded='false'>{{ 'Style'|trans }} <span class='caret'></span>
+          </button>
 
-        <ul class='dropdown-menu clickable'>
-          {% set moldivId = '3Dmol_' ~ upload.id %}
-          <li class='dropdown-item'>
-            <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='cartoon'>{{ 'Cartoon (proteins only)'|trans }}</span>
-          </li>
-          <li class='dropdown-item'>
-            <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='cross'>{{ 'Cross'|trans }}</span>
-          </li>
-          <li class='dropdown-item'>
-            <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='line'>{{ 'Line'|trans }}</span>
-          </li>
-          <li class='dropdown-item'>
-            <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='sphere'>{{ 'Sphere'|trans }}</span>
-          </li>
-          <li class='dropdown-item'>
-            <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='stick'>{{ 'Stick'|trans }}</span>
-          </li>
-        </ul>
+          <ul class='dropdown-menu clickable'>
+            <li class='dropdown-item'>
+              <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='ball-stick'>{{ 'Ball & Stick'|trans }}</span>
+            </li>
+            <li class='dropdown-item'>
+              <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='stick'>{{ 'Stick'|trans }}</span>
+            </li>
+            <li class='dropdown-item'>
+              <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='sphere'>{{ 'Sphere'|trans }}</span>
+            </li>
+            <li class='dropdown-item'>
+              <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='line'>{{ 'Line'|trans }}</span>
+            </li>
+            <li class='dropdown-item'>
+              <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='cross'>{{ 'Cross'|trans }}</span>
+            </li>
+            <li class='dropdown-item'>
+              <span data-action='set-3dmol-style' data-divid='{{ moldivId }}' data-style='cartoon'>{{ 'Cartoon (proteins only)'|trans }}</span>
+            </li>
+          </ul>
+        </div>
+        {% if isCrystal %}
+          <div class='btn-group' role='group' aria-label='{{ 'Supercell'|trans }}'>
+            <button type='button' class='btn btn-secondary btn-xs crystal-sc-btn is-active' data-action='set-3dmol-supercell' data-divid='{{ moldivId }}' data-repeat='1' title='{{ 'Unit cell (1×1×1)'|trans }}'>1×1×1</button>
+            <button type='button' class='btn btn-secondary btn-xs crystal-sc-btn' data-action='set-3dmol-supercell' data-divid='{{ moldivId }}' data-repeat='2' title='{{ 'Supercell 2×2×2'|trans }}'>2×2×2</button>
+            <button type='button' class='btn btn-secondary btn-xs crystal-sc-btn' data-action='set-3dmol-supercell' data-divid='{{ moldivId }}' data-repeat='3' title='{{ 'Supercell 3×3×3'|trans }}'>3×3×3</button>
+          </div>
+          <button type='button' class='btn btn-secondary btn-xs crystal-uc-btn is-active' data-action='toggle-3dmol-unitcell' data-divid='{{ moldivId }}' aria-pressed='true' title='{{ 'Toggle unit cell box'|trans }}'>{{ 'Cell'|trans }}</button>
+        {% endif %}
+        <button type='button' class='btn btn-secondary btn-xs' data-action='reset-3dmol-view' data-divid='{{ moldivId }}' title='{{ 'Reset view'|trans }}' aria-label='{{ 'Reset view'|trans }}'><i class='fas fa-compress-arrows-alt fa-fw' aria-hidden='true'></i></button>
       </div>
 
       {# IMPORTANT: here the data-href has the storage first and the filename last or 3Dmol will get confused with the format #}
@@ -80,8 +95,9 @@
         data-href='app/download.php?storage={{ upload.storage }}&amp;f={{ upload.long_name|e('url') }}&amp;name={{ upload.real_name|e('url') }}{% if accessKey %}&amp;access_key={{ accessKey|e('url') }}{% endif %}'
         data-style="{{ ext == 'pdb' ? 'cartoon:color=spectrum' : 'stick' }}"
         data-backgroundcolor='0xffffff'
-        id='3Dmol_{{ upload.id }}'>
+        id='{{ moldivId }}'>
       </div>
+      <div class='crystal-meta-card' id='{{ moldivId }}_meta'></div>
 
     {# DNA #}
     {% elseif ext in constant('Elabftw\\Elabftw\\Extensions::DNA') %}

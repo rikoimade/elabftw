@@ -70,6 +70,7 @@ final class SwitchTeamController implements ControllerInterface
         'sysconfig.php',
         'graph.php',
         'help.php',
+        'materials.php',
     );
 
     private const array SAFE_QUERY_PARAMS = array(

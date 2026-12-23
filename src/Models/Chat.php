@@ -23,6 +23,7 @@ use Elabftw\Interfaces\QueryParamsInterface;
 use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Models\Users\Users;
 use Elabftw\Params\Guard;
+use Elabftw\Services\MaterialsCalculator;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\GuzzleException;
@@ -180,6 +181,8 @@ final class Chat extends AbstractRest
     /** @var array<string, array{id: string, label: string, protocol: 'ollama', url: string, host: string}> */
     private array $ollamaPresets;
 
+    private MaterialsCalculator $materialsCalc;
+
     /**
      * @param array<string, array{id: string, label: string, protocol: 'ollama', url: string, host: string}>|null $ollamaPresets
      */
@@ -199,6 +202,7 @@ final class Chat extends AbstractRest
         $this->resolvedModel = $configuredModel !== '' ? $configuredModel : self::DEFAULT_MODEL;
         $this->resolvedSystemPrompt = trim($systemPrompt ?? Env::asString('ELAB_AI_SYSTEM_PROMPT'));
         $this->ollamaPresets = $ollamaPresets ?? self::OLLAMA_PRESETS;
+        $this->materialsCalc = new MaterialsCalculator();
     }
 
     #[Override]
@@ -849,7 +853,8 @@ final class Chat extends AbstractRest
                 : implode(' ', array(
                     'You are the eLabFTW Lab Assistant, an intelligent scientific assistant embedded inside the user\'s electronic lab notebook.',
                     'Use the provided read-only notebook tools whenever the user asks to find, filter, count, inspect, or compare experiments, resources, statuses, categories, folders, or links.',
-                    'All tools are strictly scoped to the current user\'s permissions and current team.',
+                    'ALWAYS use the deterministic materials science tools (materials_formula_analysis, materials_precursor_batch, materials_xrd_calc, materials_unit_convert) for any chemical formula molar mass, at.%/wt.%, precursor weighing, XRD Bragg/Scherrer, or eV/nm/cm-1/THz unit conversion instead of doing arithmetic mentally.',
+                    'All notebook tools are strictly scoped to the current user\'s permissions and current team.',
                     'Ground every statement about notebook entries, IDs, statuses, and measurements strictly in tool results or provided context — never fabricate entries or IDs.',
                     'When the user asks about "my" / "I" entries (e.g., "which experiments do I need to redo"), first query with only_mine=true; if none are owned by the user and team_readable_count > 0, you may also check team-readable entries with only_mine=false and clearly distinguish between the user\'s own entries and teammates\' entries.',
                     'Cite notebook entries by title and #ID. Keep responses well-structured, concise, and helpful.',
@@ -1255,6 +1260,131 @@ final class Chat extends AbstractRest
                     ),
                 ),
             ),
+            array(
+                'type' => 'function',
+                'function' => array(
+                    'name' => 'materials_formula_analysis',
+                    'description' => 'Deterministically parse a chemical formula (supports decimal stoichiometry, nested parentheses/brackets, and hydrates like CuSO4·5H2O or LiNi0.8Mn0.1Co0.1O2) and return exact IUPAC molar mass (g/mol), elemental at.% and wt.%, and optional target batch mass/moles breakdown.',
+                    'parameters' => array(
+                        'type' => 'object',
+                        'required' => array('formula'),
+                        'properties' => array(
+                            'formula' => array(
+                                'type' => 'string',
+                                'description' => 'Chemical formula, e.g. "LiNi0.8Mn0.1Co0.1O2", "BaTiO3", "CuSO4·5H2O", "Ca3(PO4)2".',
+                            ),
+                            'target_mass_g' => array(
+                                'type' => 'number',
+                                'description' => 'Optional target batch mass in grams to compute moles and per-element mass.',
+                            ),
+                            'target_moles' => array(
+                                'type' => 'number',
+                                'description' => 'Optional target moles to compute mass in grams and per-element mass.',
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            array(
+                'type' => 'function',
+                'function' => array(
+                    'name' => 'materials_precursor_batch',
+                    'description' => 'Calculate exact precursor masses (g, mg, mmol) needed to synthesize a target batch mass of a target compound, accounting for stoichiometry, precursor purity %, and optional excess %.',
+                    'parameters' => array(
+                        'type' => 'object',
+                        'required' => array('target_formula', 'target_mass_g', 'precursors'),
+                        'properties' => array(
+                            'target_formula' => array(
+                                'type' => 'string',
+                                'description' => 'Target compound formula, e.g. "BaTiO3" or "LiNi0.8Mn0.1Co0.1O2".',
+                            ),
+                            'target_mass_g' => array(
+                                'type' => 'number',
+                                'description' => 'Desired batch mass of target product in grams.',
+                            ),
+                            'precursors' => array(
+                                'type' => 'array',
+                                'description' => 'List of precursors supplying elements of the target compound.',
+                                'items' => array(
+                                    'type' => 'object',
+                                    'required' => array('formula', 'target_element'),
+                                    'properties' => array(
+                                        'formula' => array('type' => 'string', 'description' => 'Precursor chemical formula, e.g. "BaCO3".'),
+                                        'target_element' => array('type' => 'string', 'description' => 'Element symbol supplied by this precursor, e.g. "Ba".'),
+                                        'purity_percent' => array('type' => 'number', 'description' => 'Optional purity percentage (0-100, default 100).'),
+                                        'excess_percent' => array('type' => 'number', 'description' => 'Optional molar excess percentage (e.g. 5 for 5% Li excess, default 0).'),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            array(
+                'type' => 'function',
+                'function' => array(
+                    'name' => 'materials_xrd_calc',
+                    'description' => 'Deterministic XRD Bragg\'s Law (2theta <-> d-spacing, Q) and optional Scherrer crystallite size calculator using standard X-ray anodes (CuKa, CuKa1, CoKa, MoKa, CrKa, FeKa, AgKa) or custom wavelength.',
+                    'parameters' => array(
+                        'type' => 'object',
+                        'properties' => array(
+                            'two_theta_deg' => array(
+                                'type' => 'number',
+                                'description' => 'Diffraction angle 2θ in degrees (0 < 2θ < 180). Provide either two_theta_deg or d_spacing_angstrom.',
+                            ),
+                            'd_spacing_angstrom' => array(
+                                'type' => 'number',
+                                'description' => 'Interplanar spacing d in Angstroms. Provide either two_theta_deg or d_spacing_angstrom.',
+                            ),
+                            'anode' => array(
+                                'type' => 'string',
+                                'description' => 'X-ray anode preset: CuKa (default), CuKa1, CuKa2, CoKa, CoKa1, MoKa, MoKa1, CrKa, FeKa, AgKa.',
+                            ),
+                            'wavelength_angstrom' => array(
+                                'type' => 'number',
+                                'description' => 'Optional custom X-ray wavelength in Angstroms (overrides anode preset).',
+                            ),
+                            'order' => array(
+                                'type' => 'integer',
+                                'description' => 'Diffraction order n (default 1).',
+                            ),
+                            'fwhm_deg' => array(
+                                'type' => 'number',
+                                'description' => 'Optional observed peak FWHM in degrees 2θ to compute Scherrer crystallite size.',
+                            ),
+                            'shape_factor_k' => array(
+                                'type' => 'number',
+                                'description' => 'Optional Scherrer shape factor K (default 0.9).',
+                            ),
+                            'instrumental_fwhm_deg' => array(
+                                'type' => 'number',
+                                'description' => 'Optional instrumental broadening FWHM in degrees 2θ (default 0).',
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            array(
+                'type' => 'function',
+                'function' => array(
+                    'name' => 'materials_unit_convert',
+                    'description' => 'Convert photon/spectroscopy energy & wavelength units using exact CODATA SI constants (eV, meV, keV, nm, um, angstrom, cm-1, THz, kJ/mol, K, J).',
+                    'parameters' => array(
+                        'type' => 'object',
+                        'required' => array('value', 'from_unit'),
+                        'properties' => array(
+                            'value' => array(
+                                'type' => 'number',
+                                'description' => 'Positive numerical value to convert.',
+                            ),
+                            'from_unit' => array(
+                                'type' => 'string',
+                                'description' => 'Input unit: eV, meV, keV, nm, um, angstrom, cm-1, THz, kJ/mol, K, or J.',
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         );
     }
 
@@ -1273,8 +1403,99 @@ final class Chat extends AbstractRest
             'get_entry_details' => $this->toolGetEntryDetails($args, $seenUids, $references),
             'get_entry_links' => $this->toolGetEntryLinks($args, $seenUids, $references),
             'list_workspace_metadata' => $this->toolListWorkspaceMetadata(),
+            'materials_formula_analysis' => $this->toolMaterialsFormulaAnalysis($args),
+            'materials_precursor_batch' => $this->toolMaterialsPrecursorBatch($args),
+            'materials_xrd_calc' => $this->toolMaterialsXrdCalc($args),
+            'materials_unit_convert' => $this->toolMaterialsUnitConvert($args),
             default => array('error' => sprintf('Unknown tool "%s".', $name)),
         };
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function toolMaterialsFormulaAnalysis(array $args): array
+    {
+        $formula = is_string($args['formula'] ?? null) ? trim($args['formula']) : '';
+        $targetMassG = is_numeric($args['target_mass_g'] ?? null) ? (float) $args['target_mass_g'] : null;
+        $targetMoles = is_numeric($args['target_moles'] ?? null) ? (float) $args['target_moles'] : null;
+
+        try {
+            return $this->materialsCalc->analyzeFormula($formula, $targetMassG, $targetMoles);
+        } catch (ImproperActionException $e) {
+            return array('error' => $e->getMessage());
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function toolMaterialsPrecursorBatch(array $args): array
+    {
+        $targetFormula = is_string($args['target_formula'] ?? null) ? trim($args['target_formula']) : '';
+        $targetMassG = is_numeric($args['target_mass_g'] ?? null) ? (float) $args['target_mass_g'] : 0.0;
+        $rawPrecursors = is_array($args['precursors'] ?? null) ? array_values($args['precursors']) : array();
+        $precursors = array();
+        foreach ($rawPrecursors as $item) {
+            if (is_array($item)) {
+                $precursors[] = $item;
+            }
+        }
+
+        try {
+            return $this->materialsCalc->calculatePrecursorBatch($targetFormula, $targetMassG, $precursors);
+        } catch (ImproperActionException $e) {
+            return array('error' => $e->getMessage());
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function toolMaterialsXrdCalc(array $args): array
+    {
+        $twoTheta = is_numeric($args['two_theta_deg'] ?? null) ? (float) $args['two_theta_deg'] : null;
+        $dSpacing = is_numeric($args['d_spacing_angstrom'] ?? null) ? (float) $args['d_spacing_angstrom'] : null;
+        $anode = is_string($args['anode'] ?? null) && trim($args['anode']) !== '' ? trim($args['anode']) : 'CuKa';
+        $wavelength = is_numeric($args['wavelength_angstrom'] ?? null) ? (float) $args['wavelength_angstrom'] : null;
+        $order = is_numeric($args['order'] ?? null) ? (int) $args['order'] : 1;
+        $fwhm = is_numeric($args['fwhm_deg'] ?? null) ? (float) $args['fwhm_deg'] : null;
+        $shapeK = is_numeric($args['shape_factor_k'] ?? null) ? (float) $args['shape_factor_k'] : 0.9;
+        $instFwhm = is_numeric($args['instrumental_fwhm_deg'] ?? null) ? (float) $args['instrumental_fwhm_deg'] : 0.0;
+
+        try {
+            return $this->materialsCalc->calculateXrd(
+                twoThetaDeg: $twoTheta,
+                dSpacingAngstrom: $dSpacing,
+                anode: $anode,
+                wavelengthAngstrom: $wavelength,
+                order: $order,
+                fwhmDeg: $fwhm,
+                shapeFactorK: $shapeK,
+                instrumentalFwhmDeg: $instFwhm,
+            );
+        } catch (ImproperActionException $e) {
+            return array('error' => $e->getMessage());
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function toolMaterialsUnitConvert(array $args): array
+    {
+        $value = is_numeric($args['value'] ?? null) ? (float) $args['value'] : 0.0;
+        $fromUnit = is_string($args['from_unit'] ?? null) ? trim($args['from_unit']) : '';
+
+        try {
+            return $this->materialsCalc->convertSpectroscopyUnit($value, $fromUnit);
+        } catch (ImproperActionException $e) {
+            return array('error' => $e->getMessage());
+        }
     }
 
     /**
@@ -1800,6 +2021,7 @@ final class Chat extends AbstractRest
                     '- **Recent entries** — list your latest experiments and resources',
                     '- **List folders** — show your team folder hierarchy and entry counts',
                     '- **Search <keyword>** — find readable experiments & resources matching a title, tag, ID, or body keyword',
+                    '- **Materials calculations (offline)** — `molar mass of LiNi0.8Mn0.1Co0.1O2`, `bragg 2theta 28.44 fwhm 0.25`, `convert 532 nm`',
                     '',
                     'To switch to an LLM, click the **Provider Settings** icon in the chat header to pick a built-in Ollama node (**one-north**, **two-north**, **three-north**) or enter your own **Custom provider** (OpenAI-compatible or Ollama).',
                     '',
@@ -1813,6 +2035,12 @@ final class Chat extends AbstractRest
                 $primaryEntity !== null ? array($this->toReferenceCard($primaryEntity)) : array(),
                 $activeEntity,
             );
+        }
+
+        // 1b. Deterministic offline materials science calculators
+        $materialsResponse = $this->tryBuiltinMaterialsCalculation($message, $activeEntity);
+        if ($materialsResponse !== null) {
+            return $materialsResponse;
         }
 
         // 2. Linked entries / relations for the active entry or selected graph nodes
@@ -1873,6 +2101,120 @@ final class Chat extends AbstractRest
             $primaryEntity !== null ? array($this->toReferenceCard($primaryEntity)) : array(),
             $activeEntity,
         );
+    }
+
+    /**
+     * Handle deterministic materials science calculations directly in offline Built-in mode.
+     *
+     * @param array<string, mixed>|null $activeEntity
+     * @return array<string, mixed>|null
+     */
+    private function tryBuiltinMaterialsCalculation(string $message, ?array $activeEntity): ?array
+    {
+        $trimmed = trim($message);
+
+        // 1. XRD Bragg / Scherrer (e.g. "bragg 2theta 28.44 fwhm 0.25", "xrd d 3.135 CoKa")
+        if (preg_match('/\b(bragg|scherrer|xrd|2theta|2θ|d-?spacing)\b/i', $trimmed) === 1) {
+            $twoTheta = null;
+            $dSpacing = null;
+            $fwhm = null;
+            $anode = 'CuKa';
+
+            if (preg_match('/(?:2\s*theta|2θ)\s*(?:=|of|at)?\s*(\d+(?:\.\d+)?)/i', $trimmed, $m) === 1) {
+                $twoTheta = (float) $m[1];
+            } elseif (preg_match('/(?:d-?spacing|\bd\b)\s*(?:=|of|at)?\s*(\d+(?:\.\d+)?)/i', $trimmed, $m) === 1) {
+                $dSpacing = (float) $m[1];
+            }
+            if (preg_match('/fwhm\s*(?:=|of)?\s*(\d+(?:\.\d+)?)/i', $trimmed, $m) === 1) {
+                $fwhm = (float) $m[1];
+            }
+            if (preg_match('/\b(CuKa1|CuKa2|CuKa|CoKa1|CoKa|MoKa1|MoKa|CrKa|FeKa|AgKa)\b/i', $trimmed, $m) === 1) {
+                $anode = $m[1];
+            }
+
+            if ($twoTheta !== null || $dSpacing !== null) {
+                try {
+                    $res = $this->materialsCalc->calculateXrd(
+                        twoThetaDeg: $twoTheta,
+                        dSpacingAngstrom: $dSpacing,
+                        anode: $anode,
+                        fwhmDeg: $fwhm,
+                    );
+                    $lines = array(
+                        sprintf('**XRD Calculation (%s, λ = %.5f Å, n = %d)**', (string) $res['source'], (float) $res['wavelength_angstrom'], (int) $res['order_n']),
+                        sprintf('- **2θ**: %.4f° (θ = %.4f°)', (float) $res['two_theta_deg'], (float) $res['theta_deg']),
+                        sprintf('- **d-spacing**: %.5f Å (%.5f nm)', (float) $res['d_spacing_angstrom'], (float) $res['d_spacing_nm']),
+                        sprintf('- **Q**: %.5f Å⁻¹', (float) $res['q_inv_angstrom']),
+                    );
+                    if (is_array($res['scherrer'] ?? null)) {
+                        $s = $res['scherrer'];
+                        $lines[] = sprintf(
+                            '- **Scherrer crystallite size** (K = %.2f, FWHM = %.4f°): **%.2f nm** (%.1f Å)',
+                            (float) $s['shape_factor_k'],
+                            (float) $s['corrected_fwhm_deg'],
+                            (float) $s['crystallite_size_nm'],
+                            (float) $s['crystallite_size_angstrom'],
+                        );
+                    }
+                    return $this->buildBuiltinResponse(implode("\n", $lines), array(), $activeEntity);
+                } catch (ImproperActionException $e) {
+                    return $this->buildBuiltinResponse('XRD calculation error: ' . $e->getMessage(), array(), $activeEntity);
+                }
+            }
+        }
+
+        // 2. Spectroscopy / energy unit conversion (e.g. "convert 532 nm", "1.5 eV to nm", "1500 cm-1")
+        if (preg_match('/(?:convert\s+)?(\d+(?:\.\d+)?)\s*(eV|meV|keV|nm|um|µm|μm|cm-1|cm\^-1|THz|kJ\/mol)\b/i', $trimmed, $m) === 1) {
+            try {
+                $res = $this->materialsCalc->convertSpectroscopyUnit((float) $m[1], $m[2]);
+                $c = $res['conversions'];
+                $lines = array(
+                    sprintf('**Unit Conversion: %s %s**', $m[1], $m[2]),
+                    sprintf('- **Energy**: %.5f eV (%.2f meV · %.3f kJ/mol)', (float) $c['eV'], (float) $c['meV'], (float) $c['kJ/mol']),
+                    sprintf('- **Wavelength**: %.3f nm (%.5f µm · %.3f Å)', (float) $c['nm'], (float) $c['um'], (float) $c['angstrom']),
+                    sprintf('- **Wavenumber / Frequency**: %.2f cm⁻¹ · %.4f THz', (float) $c['cm-1'], (float) $c['THz']),
+                    sprintf('- **Thermal equivalent (E/kB)**: %.1f K', (float) $c['K']),
+                );
+                return $this->buildBuiltinResponse(implode("\n", $lines), array(), $activeEntity);
+            } catch (ImproperActionException $e) {
+                return $this->buildBuiltinResponse('Unit conversion error: ' . $e->getMessage(), array(), $activeEntity);
+            }
+        }
+
+        // 3. Chemical formula molar mass & composition (e.g. "molar mass of BaTiO3", "formula LiNi0.8Mn0.1Co0.1O2 5g")
+        if (preg_match('/(?:molar\s+mass|molecular\s+weight|formula|composition|stoichiometry|wt%|at%)\s*(?:of|for|:)?\s*([A-Z][A-Za-z0-9\(\)\[\]\.·•\*]+)(?:\s+(\d+(?:\.\d+)?)\s*g\b)?/i', $trimmed, $m) === 1) {
+            $formula = $m[1];
+            $massG = isset($m[2]) ? (float) $m[2] : null;
+            try {
+                $res = $this->materialsCalc->analyzeFormula($formula, targetMassG: $massG);
+                $lines = array(
+                    sprintf('**%s** — Molar mass: **%.4f g/mol** (%.4g atoms/f.u.)', (string) $res['formula'], (float) $res['molar_mass_g_mol'], (float) $res['total_atoms_per_fu']),
+                );
+                if (is_array($res['batch'] ?? null)) {
+                    $b = $res['batch'];
+                    $lines[] = sprintf('- Batch: **%.4f g** = **%.4f mmol** (%.6f mol)', (float) $b['mass_g'], (float) $b['mmol'], (float) $b['moles']);
+                }
+                foreach ($res['elements'] as $el) {
+                    $row = sprintf(
+                        '- **%s** (%s): %.4g · **%.2f wt%%** · %.2f at%%',
+                        (string) $el['symbol'],
+                        (string) $el['name'],
+                        (float) $el['stoichiometry'],
+                        (float) $el['weight_percent'],
+                        (float) $el['atomic_percent'],
+                    );
+                    if (isset($el['element_mass_g'])) {
+                        $row .= sprintf(' · %.4f g', (float) $el['element_mass_g']);
+                    }
+                    $lines[] = $row;
+                }
+                return $this->buildBuiltinResponse(implode("\n", $lines), array(), $activeEntity);
+            } catch (ImproperActionException $e) {
+                return $this->buildBuiltinResponse('Formula error: ' . $e->getMessage(), array(), $activeEntity);
+            }
+        }
+
+        return null;
     }
 
     /**

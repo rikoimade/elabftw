@@ -177,3 +177,17 @@ if (document.querySelector('[data-sidebar-folders]')) {
     './sidebar-folders'
   );
 }
+
+if (document.getElementById('entity-data-plotter-mount')) {
+  void import(
+    /* webpackChunkName: 'data-plotter' */
+    './data-plotter'
+  );
+}
+
+if (document.getElementById('materials-workbench-root')) {
+  void import(
+    /* webpackChunkName: 'materials' */
+    './materials'
+  );
+}

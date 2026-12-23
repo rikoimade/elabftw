@@ -261,6 +261,7 @@
     const pageLabels: Record<string, string> = {
       'graph.php': 'Relation graph',
       'help.php': 'Help & Lab Guide',
+      'materials.php': 'Materials tools',
       'dashboard.php': 'Dashboard',
       'experiments.php': 'Experiments',
       'database.php': 'Resources',

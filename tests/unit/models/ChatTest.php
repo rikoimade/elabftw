@@ -677,6 +677,103 @@ final class ChatTest extends \PHPUnit\Framework\TestCase
         $this->assertStringContainsString('Fallback Model Redo Titration', (string) $retryBody['messages'][0]['content']);
     }
 
+    public function testBuiltinMaterialsScienceCalculations(): void
+    {
+        $user = $this->getRegularUserInTeam(1);
+        $chat = new Chat($user, apiUrl: '', ollamaPresets: array());
+
+        $formulaResp = $chat->chat(array('message' => 'molar mass of LiNi0.8Mn0.1Co0.1O2 5g'));
+        $this->assertSame('builtin', $formulaResp['mode']);
+        $this->assertStringContainsString('97.2798', $formulaResp['reply']);
+        $this->assertStringContainsString('wt%', $formulaResp['reply']);
+
+        $xrdResp = $chat->chat(array('message' => 'bragg 2theta 28.442 CuKa1 fwhm 0.25'));
+        $this->assertStringContainsString('3.135', $xrdResp['reply']);
+        $this->assertStringContainsString('Scherrer', $xrdResp['reply']);
+
+        $unitResp = $chat->chat(array('message' => 'convert 532 nm'));
+        $this->assertStringContainsString('2.3305', $unitResp['reply']);
+        $this->assertStringContainsString('cm⁻¹', $unitResp['reply']);
+    }
+
+    public function testLlmMaterialsToolCallingReturnsDeterministicResults(): void
+    {
+        $user = $this->getRegularUserInTeam(1);
+        $history = array();
+
+        $mock = new MockHandler(array(
+            // Round 1: LLM calls materials_formula_analysis and materials_xrd_calc
+            new Response(
+                200,
+                array('Content-Type' => 'application/json'),
+                (string) json_encode(array(
+                    'model' => 'gemma4:e4b',
+                    'message' => array(
+                        'role' => 'assistant',
+                        'content' => '',
+                        'tool_calls' => array(
+                            array(
+                                'id' => 'call_mat_1',
+                                'function' => array(
+                                    'name' => 'materials_formula_analysis',
+                                    'arguments' => array('formula' => 'BaTiO3', 'target_mass_g' => 10.0),
+                                ),
+                            ),
+                            array(
+                                'id' => 'call_mat_2',
+                                'function' => array(
+                                    'name' => 'materials_xrd_calc',
+                                    'arguments' => array('two_theta_deg' => 28.442, 'anode' => 'CuKa1'),
+                                ),
+                            ),
+                        ),
+                    ),
+                    'done' => true,
+                )),
+            ),
+            // Round 2: LLM summarizes the deterministic tool output
+            new Response(
+                200,
+                array('Content-Type' => 'application/json'),
+                (string) json_encode(array(
+                    'model' => 'gemma4:e4b',
+                    'message' => array(
+                        'role' => 'assistant',
+                        'content' => 'BaTiO3 molar mass is 233.191 g/mol and d-spacing at 28.442 deg is 3.1356 Å.',
+                    ),
+                    'done' => true,
+                )),
+            ),
+        ));
+        $stack = HandlerStack::create($mock);
+        $stack->push(Middleware::history($history));
+        $client = new Client(array('handler' => $stack));
+
+        $chat = new Chat($user, httpClient: $client, apiUrl: '');
+        $resp = $chat->chat(array(
+            'message' => 'Compute BaTiO3 molar mass and Si(111) d-spacing',
+            'provider' => array('id' => 'one-north', 'model' => 'gemma4:e4b'),
+        ));
+
+        $this->assertSame('llm', $resp['mode']);
+        $this->assertStringContainsString('233.191', $resp['reply']);
+
+        $this->assertIsArray($history);
+        $this->assertCount(2, $history);
+        $round2Body = json_decode((string) $history[1]['request']->getBody(), true);
+        $toolMessages = array();
+        foreach ($round2Body['messages'] as $msg) {
+            if (($msg['role'] ?? '') === 'tool') {
+                $toolMessages[] = $msg;
+            }
+        }
+        $this->assertCount(2, $toolMessages);
+        $formulaResult = json_decode((string) $toolMessages[0]['content'], true);
+        $this->assertEqualsWithDelta(233.191, $formulaResult['molar_mass_g_mol'], 0.01);
+        $xrdResult = json_decode((string) $toolMessages[1]['content'], true);
+        $this->assertEqualsWithDelta(3.1356, $xrdResult['d_spacing_angstrom'], 0.002);
+    }
+
     private function getStatusIdByKeyword(int $teamId, string $keyword): int
     {
         $db = Db::getConnection();

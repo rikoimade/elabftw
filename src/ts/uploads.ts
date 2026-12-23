@@ -22,7 +22,13 @@ import { adjustHiddenState, collectForm, errorMessage, relativeMoment, reloadEle
 import { showTab } from './tabbed-sections';
 import DOMPurify from 'dompurify';
 import { displayPlasmidViewer } from './ove';
-import { displayMoleculeViewer, get3dmol } from './3dmol';
+import {
+  displayMoleculeViewer,
+  resetMoleculeView,
+  setCrystalSupercell,
+  setMoleculeStyle,
+  toggleCrystalUnitCell,
+} from './3dmol';
 import i18next from './i18n';
 import { ApiC } from './api';
 import { marked } from 'marked';
@@ -222,16 +228,51 @@ on('save-mol-as-png', (el: HTMLElement) => {
     .then(() => reloadUploads());
 });
 
-// CHANGE 3DMOL FILES VISUALIZATION STYLE
+// CHANGE 3DMOL FILES VISUALIZATION STYLE & CRYSTAL CONTROLS
 on('set-3dmol-style', (el: HTMLElement) => {
+  const divId = el.dataset.divid;
   const targetStyle = el.dataset.style;
-  let options = {};
-  const style = {};
-  if (targetStyle === 'cartoon') {
-    options = { color: 'spectrum' };
+  if (divId && targetStyle) {
+    setMoleculeStyle(divId, targetStyle);
   }
-  style[targetStyle] = options;
-  get3dmol().then(($3Dmol) => $3Dmol.viewers[el.dataset.divid].setStyle(style).render());
+});
+
+on('set-3dmol-supercell', (el: HTMLElement) => {
+  const divId = el.dataset.divid;
+  const repeat = Number.parseInt(el.dataset.repeat ?? '1', 10);
+  if (!divId || !Number.isFinite(repeat)) return;
+  setCrystalSupercell(divId, repeat);
+  const group = el.closest('.btn-group');
+  group?.querySelectorAll('.crystal-sc-btn').forEach(btn => {
+    btn.classList.toggle('is-active', btn === el);
+  });
+});
+
+on('toggle-3dmol-unitcell', (el: HTMLElement) => {
+  const divId = el.dataset.divid;
+  if (!divId) return;
+  const shown = toggleCrystalUnitCell(divId);
+  el.classList.toggle('is-active', shown);
+  el.setAttribute('aria-pressed', String(shown));
+});
+
+on('reset-3dmol-view', (el: HTMLElement) => {
+  const divId = el.dataset.divid;
+  if (divId) {
+    resetMoleculeView(divId);
+  }
+});
+
+// OPEN INLINE CHARACTERIZATION DATA PLOTTER FOR AN ATTACHMENT
+on('plot-upload-data', (el: HTMLElement) => {
+  const uploadId = Number.parseInt(el.dataset.uploadid ?? '0', 10);
+  if (!Number.isFinite(uploadId) || uploadId <= 0) return;
+  const details = document.getElementById('entity-data-plotter-details') as HTMLDetailsElement | null;
+  if (details) {
+    details.open = true;
+    details.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  window.dispatchEvent(new CustomEvent('elab-plot-upload', { detail: { uploadId } }));
 });
 
 // LOAD SPREADSHEET FILE
