@@ -62,7 +62,7 @@ echo "=========================================="
 echo ""
 echo "[1/4] Checking git tracked files for secrets or .env files..."
 if command -v git >/dev/null 2>&1 && git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  BAD_TRACKED="$(git -C "$REPO_ROOT" ls-files | grep -E '(^|/)\.env$|containers/deploy-test/data/|\.(key|pem|p12)$' | grep -vE '^(tests/|src/certs/)' || true)"
+  BAD_TRACKED="$(git -C "$REPO_ROOT" ls-files | grep -E '(^|/)\.env$|containers/deploy-test/(data|secrets)/|\.(key|pem|p12)$' | grep -vE '^(tests/|src/certs/)' || true)"
   if [[ -n "$BAD_TRACKED" ]]; then
     echo "  FAIL: Sensitive file(s) appear tracked in git:"
     printf '%s\n' "$BAD_TRACKED" | sed 's/^/    - /'

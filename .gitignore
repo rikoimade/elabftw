@@ -21,6 +21,7 @@ generated-experiments.sql
 containers/elabdev/env.local
 containers/deploy-test/.env
 containers/deploy-test/data/
+containers/deploy-test/secrets/
 web/test.php
 web/assets/*.LICENSE.txt
 web/assets/*.svg

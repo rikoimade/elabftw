@@ -82,5 +82,6 @@ LABEL org.opencontainers.image.title="eLabFTW (custom fork)" \
 
 RUN rm -rf /elabftw
 COPY --from=builder /elabftw /elabftw
+COPY --chmod=755 ./containers/elabimg/entrypoint/docker-entrypoint.sh /usr/sbin/docker-entrypoint.sh
 
 WORKDIR /elabftw

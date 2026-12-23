@@ -18,6 +18,7 @@
 !bin/**
 !var/**
 !src/**
+!containers/elabimg/entrypoint/docker-entrypoint.sh
 src/Elabftw/BuildInfo.php
 src/Services/AdvancedSearchQuery/Grammar/Parser.php
 src/node/*.bundle.js

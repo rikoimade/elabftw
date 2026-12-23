@@ -15,6 +15,7 @@ namespace Elabftw\Elabftw;
 use Elabftw\Exceptions\DatabaseErrorException;
 use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ResourceNotFoundException;
+use Elabftw\Services\AwsRdsIamAuth;
 use PDO;
 use PDOException;
 use PDOStatement;
@@ -76,11 +77,31 @@ final class Db
             $pdoOptions[PDO::MYSQL_ATTR_SSL_CA] = Env::asString('DB_CERT_PATH');
         }
 
+        $dbHost = Env::asString('DB_HOST');
+        $dbPort = Env::asString('DB_PORT');
+        $dbUser = Env::asString('DB_USER');
+        $dbPassword = Env::asString('DB_PASSWORD');
+        if ($dbPassword === '' && Env::asBool('DB_IAM_AUTH')) {
+            $region = Env::asString('DB_IAM_REGION');
+            if ($region === '') {
+                $region = Env::asString('AWS_REGION');
+            }
+            if ($region === '') {
+                $region = Env::asString('AWS_DEFAULT_REGION');
+            }
+            $dbPassword = AwsRdsIamAuth::generateToken(
+                $dbHost,
+                $dbPort !== '' ? (int) $dbPort : 3306,
+                $dbUser,
+                $region,
+            );
+        }
+
         $this->connection = new PDO(
-            'mysql:host=' . Env::asString('DB_HOST') . ';port=' . Env::asString('DB_PORT') . ';dbname=' .
+            'mysql:host=' . $dbHost . ';port=' . $dbPort . ';dbname=' .
             Env::asString('DB_NAME'),
-            Env::asString('DB_USER'),
-            Env::asString('DB_PASSWORD'),
+            $dbUser,
+            $dbPassword,
             $pdoOptions
         );
     }

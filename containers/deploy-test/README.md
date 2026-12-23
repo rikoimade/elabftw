@@ -91,7 +91,48 @@ No GitHub Actions or host security tools are required. You can scan the live dep
    ./scan.sh --image elabftw-custom:local
    ```
 
-## 5. Switching from self-signed TLS to a reverse proxy
+## 5. Avoiding Plaintext Passwords & AWS Keys (Docker Secrets & AWS IAM)
+
+Unlike upstream eLabFTW (which requires plaintext `DB_PASSWORD`, `SECRET_KEY`, and `ELAB_AWS_*` in `docker-compose.yml`), this fork supports three passwordless / zero-plaintext options:
+
+### Option A — Docker Secrets (`*_FILE`, works on any host)
+
+All secret variables support a `<VAR>_FILE` companion (`DB_PASSWORD_FILE`, `SECRET_KEY_FILE`, `ELAB_AWS_ACCESS_KEY_FILE`, `ELAB_AWS_SECRET_KEY_FILE`, `ELAB_AWS_SESSION_TOKEN_FILE`, `ELAB_AI_API_KEY_FILE`, `REDIS_PASSWORD_FILE`, `STATUS_PASSWORD_FILE`). PHP reads the mounted file directly from `/run/secrets/` without writing plaintext values into `docker-compose.yml`, `docker inspect`, or `/run/php/elabpool.conf`.
+
+Use the provided [`docker-compose.secrets.yml`](./docker-compose.secrets.yml) overlay:
+
+```bash
+mkdir -p secrets && chmod 700 secrets
+printf '%s' "<defuse-key>"      > secrets/secret_key
+printf '%s' "<db-password>"     > secrets/db_password
+printf '%s' "<mysql-root-pass>" > secrets/mysql_root_password
+chmod 600 secrets/*
+
+docker compose -f docker-compose.yml -f docker-compose.secrets.yml up -d --build
+```
+
+### Option B — AWS S3 via IAM Role (zero static S3 keys)
+
+Leave `ELAB_AWS_ACCESS_KEY` and `ELAB_AWS_SECRET_KEY` **unset** when running on EC2 (Instance Profile / IMDSv2), ECS (Task Role), or EKS (IRSA). `Elabftw\Storage\S3` automatically delegates to the AWS SDK default credential provider chain and uses auto-rotated short-lived credentials.
+
+### Option C — AWS RDS via IAM Database Authentication (zero static RDS password)
+
+For AWS RDS / Aurora MySQL with IAM DB Authentication enabled:
+
+```bash
+DB_HOST=mydb.xxxxxxxx.ap-southeast-1.rds.amazonaws.com
+DB_PORT=3306
+DB_USER=elabftw_iam_user
+DB_IAM_AUTH=true
+DB_IAM_REGION=ap-southeast-1
+DB_CERT_PATH=/etc/ssl/cert.pem
+USE_PERSISTENT_MYSQL_CONN=false
+# Leave DB_PASSWORD unset
+```
+
+eLabFTW signs a 15-minute SigV4 `rds-db` auth token on demand using the attached AWS IAM role.
+
+## 6. Switching from self-signed TLS to a reverse proxy
 
 If you later put Caddy, Nginx, or Traefik in front of the server:
 

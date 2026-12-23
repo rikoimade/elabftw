@@ -35,15 +35,15 @@ services:
       - /run:mode=755,uid=${WORKER_UID:-1000},gid=${WORKER_GID:-1000},exec,nosuid,nodev,size=64m
 
     environment:
-      # Database
-      - DB_HOST=mysql
-      - DB_PORT=3306
+      # Database (for Docker secrets or AWS RDS IAM auth, use docker-compose.secrets.yml)
+      - DB_HOST=${DB_HOST:-mysql}
+      - DB_PORT=${DB_PORT:-3306}
       - DB_NAME=${DB_NAME:-elabftw}
       - DB_USER=${DB_USER:-elabftw}
-      - DB_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      - DB_PASSWORD=${DB_PASSWORD:-}
 
       # Application
-      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env (run ./setup.sh)}
+      - SECRET_KEY=${SECRET_KEY:-}
       - SITE_URL=${SITE_URL:?Set SITE_URL in .env (e.g. https://192.168.1.50:3148)}
       - AUTO_DB_INIT=true
       - AUTO_DB_UPDATE=true
@@ -97,10 +97,10 @@ services:
     cap_add:
       - SYS_NICE
     environment:
-      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-}
       - MYSQL_DATABASE=${DB_NAME:-elabftw}
       - MYSQL_USER=${DB_USER:-elabftw}
-      - MYSQL_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      - MYSQL_PASSWORD=${DB_PASSWORD:-}
       - TZ=${TZ:-Asia/Singapore}
     volumes:
       - ./data/mysql:/var/lib/mysql

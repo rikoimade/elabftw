@@ -474,6 +474,22 @@ final class SecurityAuditService
         return Env::asBool($key);
     }
 
+    private function isPlaintextEnv(string $key): bool
+    {
+        if ($this->envOverride !== null) {
+            return trim($this->envOverride[$key] ?? '') !== '';
+        }
+        return Env::hasPlaintextEnv($key);
+    }
+
+    private function isSecretFileEnv(string $key): bool
+    {
+        if ($this->envOverride !== null) {
+            return trim($this->envOverride[$key . '_FILE'] ?? '') !== '';
+        }
+        return Env::hasSecretFile($key);
+    }
+
     private function getIniValue(string $key): string
     {
         if ($this->iniOverride !== null && array_key_exists($key, $this->iniOverride)) {
@@ -853,6 +869,54 @@ final class SecurityAuditService
                 : 'Lab Assistant Chat enforces per-user CanSqlBuilder read permissions and blocks cloud metadata IPs (169.254.169.254).',
             'Ensure LAN Ollama endpoints remain on a trusted internal network and never expose them directly to the public internet.',
         );
+
+        // 17. Secret delivery & AWS IAM posture
+        $dbIamAuth = $this->getEnvBool('DB_IAM_AUTH');
+        $hasPlainAwsSecret = $this->isPlaintextEnv('ELAB_AWS_SECRET_KEY');
+        $usesSecretFiles = $this->isSecretFileEnv('DB_PASSWORD')
+            || $this->isSecretFileEnv('SECRET_KEY')
+            || $this->isSecretFileEnv('ELAB_AWS_SECRET_KEY');
+        if ($dbIamAuth && ($this->getEnvString('DB_CERT_PATH') === '' || $this->getEnvBool('USE_PERSISTENT_MYSQL_CONN'))) {
+            $findings[] = $this->finding(
+                'secrets.handling',
+                'crypto',
+                'medium',
+                'warn',
+                'Secrets & AWS IAM credential handling',
+                'DB_IAM_AUTH=true is enabled, but DB_CERT_PATH is empty or USE_PERSISTENT_MYSQL_CONN=true (RDS IAM tokens require TLS and expire after 15 minutes).',
+                'Set DB_CERT_PATH=/etc/ssl/cert.pem (or your RDS CA bundle) and USE_PERSISTENT_MYSQL_CONN=false.',
+            );
+        } elseif ($hasPlainAwsSecret) {
+            $findings[] = $this->finding(
+                'secrets.handling',
+                'crypto',
+                'medium',
+                'warn',
+                'Secrets & AWS IAM credential handling',
+                'Static ELAB_AWS_SECRET_KEY is supplied as a plaintext environment variable.',
+                'Prefer an AWS IAM Role (leave ELAB_AWS_* unset on EC2/ECS/EKS) or mount a Docker secret via ELAB_AWS_SECRET_KEY_FILE.',
+            );
+        } elseif ($usesSecretFiles || $dbIamAuth) {
+            $findings[] = $this->finding(
+                'secrets.handling',
+                'crypto',
+                'info',
+                'pass',
+                'Secrets & AWS IAM credential handling',
+                'Credentials use Docker secret files (*_FILE) and/or AWS IAM authentication rather than plaintext compose variables.',
+                'Keep secret files chmod 600 outside git and rotate credentials periodically.',
+            );
+        } else {
+            $findings[] = $this->finding(
+                'secrets.handling',
+                'crypto',
+                'info',
+                'pass',
+                'Secrets & AWS IAM credential handling',
+                'No static plaintext AWS S3 secret key detected in environment variables.',
+                'For hardened deployments, use containers/deploy-test/docker-compose.secrets.yml (*_FILE secrets) or AWS IAM Roles / DB_IAM_AUTH=true.',
+            );
+        }
 
         return $findings;
     }

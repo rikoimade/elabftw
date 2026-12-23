@@ -25,6 +25,39 @@ normalizeBool() {
     fi
 }
 
+# Read a secret from <VAR>_FILE when <VAR> is not explicitly set (for entrypoint-only settings
+# such as REDIS_PASSWORD and STATUS_PASSWORD).
+readSecretFileVar() {
+    local var_name="$1"
+    local file_var="${var_name}_FILE"
+    local direct_val="${!var_name:-}"
+    local file_path="${!file_var:-}"
+
+    if [ -n "$direct_val" ]; then
+        printf '%s' "$direct_val"
+        return 0
+    fi
+    if [ -n "$file_path" ]; then
+        if [ ! -r "$file_path" ]; then
+            say "fatal: secret file ${file_var}=${file_path} is not readable" >&2
+            return 1
+        fi
+        tr -d '\r\n' < "$file_path"
+        return 0
+    fi
+    printf ''
+}
+
+appendPhpEnvIfSet() {
+    local var_name="$1"
+    local val="${!var_name:-}"
+    if [ -n "$val" ]; then
+        local escaped="${val//\\/\\\\}"
+        escaped="${escaped//\"/\\\"}"
+        printf 'env[%s] = "%s"\n' "$var_name" "$escaped" >> /run/php/elabpool.conf
+    fi
+}
+
 getEnv() {
     tls_cert_path="${TLS_CERT_PATH:-}"
     tls_key_path="${TLS_KEY_PATH:-}"
@@ -58,7 +91,7 @@ getEnv() {
     redis_host=${REDIS_HOST:-redis}
     redis_port=${REDIS_PORT:-6379}
     redis_username=${REDIS_USERNAME:-}
-    redis_password=${REDIS_PASSWORD:-}
+    redis_password=$(readSecretFileVar REDIS_PASSWORD)
     # value for nginx's worker_processes setting
     nginx_work_proc=${NGINX_WORK_PROC:-auto}
     dev_mode=${DEV_MODE:-false}
@@ -74,7 +107,7 @@ getEnv() {
     allow_origin=${ALLOW_ORIGIN:-}
     allow_methods=${ALLOW_METHODS:-}
     allow_headers=${ALLOW_HEADERS:-}
-    status_password=${STATUS_PASSWORD:-}
+    status_password=$(readSecretFileVar STATUS_PASSWORD)
     use_fingerprinter=${USE_FINGERPRINTER:-false}
     fingerprinter_use_proxy=${FINGERPRINTER_USE_PROXY:-false}
     fingerprinter_url=${FINGERPRINTER_URL:-https://example.com:8000/}
@@ -352,8 +385,9 @@ phpConf() {
 
     # production open_basedir conf value
     # /etc/ssl/cert.pem is for openssl and timestamp related functions
+    # /run/secrets and /var/run/secrets allow Docker Compose secrets and Kubernetes/EKS IRSA tokens
     # for /run/s6-rc... see elabftw/elabftw#5249
-    open_basedir="/.dockerenv:/elabftw/:/var/lib/elabftw/:/var/cache/elabftw/php:/run/elabftw:/var/cache/elabftw/nginx:/etc/ssl/cert.pem:/run/s6-rc/servicedirs/s6rc-oneshot-runner"
+    open_basedir="/.dockerenv:/elabftw/:/var/lib/elabftw/:/var/cache/elabftw/php:/run/elabftw:/var/cache/elabftw/nginx:/etc/ssl/cert.pem:/run/s6-rc/servicedirs/s6rc-oneshot-runner:/run/secrets:/var/run/secrets"
     # DEV MODE
     if isTrue "$dev_mode"; then
         # we don't want to use opcache as we want our changes to be immediately visible
@@ -390,7 +424,11 @@ populatePhpEnv() {
     sed -i -e "s/%DB_PORT%/$(escape_sed_repl "${db_port}")/" $f
     sed -i -e "s/%DB_NAME%/$(escape_sed_repl "${db_name}")/" $f
     sed -i -e "s/%DB_USER%/$(escape_sed_repl "${db_user}")/" $f
-    sed -i -e "s/%DB_PASSWORD%/$(escape_sed_repl "${db_password}")/" $f
+    if [ -n "$db_password" ]; then
+        sed -i -e "s/%DB_PASSWORD%/$(escape_sed_repl "${db_password}")/" $f
+    else
+        sed -i -e "/%DB_PASSWORD%/d" $f
+    fi
     # don't add empty stuff
     if [ -n "$db_cert_path" ]; then
         sed -i -e "s/%DB_CERT_PATH%/$(escape_sed_repl "${db_cert_path}")/" $f
@@ -398,7 +436,11 @@ populatePhpEnv() {
         # remove this if not in use
         sed -i -e "/%DB_CERT_PATH%/d" $f
     fi
-    sed -i -e "s/%SECRET_KEY%/$(escape_sed_repl "${secret_key}")/" $f
+    if [ -n "$secret_key" ]; then
+        sed -i -e "s/%SECRET_KEY%/$(escape_sed_repl "${secret_key}")/" $f
+    else
+        sed -i -e "/%SECRET_KEY%/d" $f
+    fi
     sed -i -e "s/%MAX_UPLOAD_SIZE%/$(escape_sed_repl "${max_upload_size}")/" $f
     sed -i -e "s/%MAX_UPLOAD_TIME%/$(escape_sed_repl "${max_upload_time}")/" $f
     sed -i -e "s/%SITE_URL%/$(escape_sed_repl "${site_url}")/" $f
@@ -413,6 +455,37 @@ populatePhpEnv() {
 
     sed -i -e "s/%DB_QUERY_PROFILING%/$(escape_sed_repl "${db_query_profiling}")/" $f
     sed -i -e "s/%DB_QUERY_LOG_MIN_MS%/$(escape_sed_repl "${db_query_log_min_ms}")/" $f
+
+    # Forward Docker secret file paths (*_FILE) so PHP reads secrets directly from /run/secrets
+    # without writing plaintext secret values into /run/php/elabpool.conf.
+    for var_name in \
+        DB_PASSWORD_FILE \
+        DB_IAM_AUTH \
+        DB_IAM_REGION \
+        SECRET_KEY_FILE \
+        ELAB_AWS_ACCESS_KEY_FILE \
+        ELAB_AWS_SECRET_KEY_FILE \
+        ELAB_AWS_SESSION_TOKEN \
+        ELAB_AWS_SESSION_TOKEN_FILE \
+        AWS_REGION \
+        AWS_DEFAULT_REGION \
+        AWS_SESSION_TOKEN \
+        AWS_CONTAINER_CREDENTIALS_RELATIVE_URI \
+        AWS_CONTAINER_CREDENTIALS_FULL_URI \
+        AWS_CONTAINER_AUTHORIZATION_TOKEN \
+        AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE \
+        AWS_WEB_IDENTITY_TOKEN_FILE \
+        AWS_ROLE_ARN \
+        AWS_ROLE_SESSION_NAME \
+        AWS_EC2_METADATA_DISABLED \
+        ELAB_AI_API_URL \
+        ELAB_AI_API_KEY \
+        ELAB_AI_API_KEY_FILE \
+        ELAB_AI_MODEL \
+        ELAB_AI_SYSTEM_PROMPT
+    do
+        appendPhpEnvIfSet "$var_name"
+    done
 
 }
 

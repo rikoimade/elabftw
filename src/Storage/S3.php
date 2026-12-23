@@ -17,9 +17,7 @@ use Aws\S3\S3Client;
 use Aws\S3\S3ClientInterface;
 use Elabftw\Elabftw\S3Config;
 use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
-use League\Flysystem\AwsS3V3\PortableVisibilityConverter;
 use League\Flysystem\FilesystemAdapter;
-use League\Flysystem\Visibility;
 use Override;
 
 /**
@@ -33,7 +31,7 @@ class S3 extends AbstractStorage
     protected const int PART_SIZE = 104857600;
 
     public function __construct(
-        protected readonly CredentialsInterface $credentials,
+        protected readonly ?CredentialsInterface $credentials,
         protected readonly S3Config $config,
     ) {}
 
@@ -70,16 +68,23 @@ class S3 extends AbstractStorage
 
     protected function getClient(): S3ClientInterface
     {
-        return new S3Client(array(
+        $clientConfig = array(
             'version' => self::S3_VERSION,
             'region' => $this->config->region,
-            'endpoint' => $this->config->endpoint,
-            'credentials' => $this->credentials,
             'use_aws_shared_config_files' => false,
             'use_path_style_endpoint' => $this->config->usePathStyleEndpoint,
             'http' => array(
                 'verify' => $this->config->verifyCert,
             ),
-        ));
+        );
+        if ($this->config->endpoint !== '') {
+            $clientConfig['endpoint'] = $this->config->endpoint;
+        }
+        // When null, aws-sdk-php automatically uses its default credential provider chain
+        // (ECS Task Role, EKS IRSA, EC2 Instance Profile via IMDSv2, or AWS_* env vars).
+        if ($this->credentials !== null) {
+            $clientConfig['credentials'] = $this->credentials;
+        }
+        return new S3Client($clientConfig);
     }
 }

@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Elabftw\Models;
 
+use Elabftw\Elabftw\Db;
 use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Models\Users\AnonymousUser;
 use Elabftw\Services\SecurityAuditService;
@@ -32,6 +33,21 @@ use const JSON_THROW_ON_ERROR;
 final class SecurityAuditTest extends TestCase
 {
     use TestsUtilsTrait;
+
+    private Db $db;
+
+    protected function setUp(): void
+    {
+        $this->db = Db::getConnection();
+        $this->db->beginTransaction();
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->db->inTransaction()) {
+            $this->db->rollBack();
+        }
+    }
 
     public function testAnonymousUserIsForbidden(): void
     {
