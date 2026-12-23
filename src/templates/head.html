@@ -77,7 +77,7 @@
     </button>
     {% endif %}
     {# logo #}
-    <a href='{{ homePage }}' title='{{ 'Go to dashboard'|trans }}' aria-label='{{ 'Go to dashboard'|trans }}'>
+    <a class='navbar-brand-wrap' href='{{ homePage }}' title='{{ 'Go to dashboard'|trans }}' aria-label='{{ 'Go to dashboard'|trans }}'>
        <img
          class='logo-header'
          src='/api/v2/instance/branding/{{ constant('Elabftw\\Enums\\Branding::Header').value }}?format=binary'
@@ -87,6 +87,7 @@
          decoding='sync'
          fetchpriority='high'
        >
+       <span class='brand-fork-badge' aria-hidden='true'><i class='fas fa-utensils fa-fw'></i>fork</span>
     </a>
     {% if App.Session.has('is_auth') %}
     {# everything in there will be part of the burger #}

@@ -4,6 +4,7 @@
     {% set homeLabel = App.isAnonymous() ? 'All experiments'|trans : 'Go to dashboard'|trans %}
     <a class='sidebar-brand' href='{{ homePage }}' title='{{ homeLabel }}' aria-label='{{ homeLabel }}'>
       <img class='logo-header sidebar-full-logo' src='/api/v2/instance/branding/{{ constant('Elabftw\\Enums\\Branding::Header').value }}?format=binary' alt='eLabFTW' width='110' height='40' decoding='sync' fetchpriority='high'>
+      <span class='brand-fork-badge' aria-hidden='true'><i class='fas fa-utensils fa-fw'></i>fork</span>
       <img class='logo-header sidebar-compact-logo' src='/api/v2/instance/branding/{{ constant('Elabftw\\Enums\\Branding::Favicon').value }}?format=binary' alt='' width='40' height='40'>
     </a>
     <button type='button' class='sidebar-close sidebar-icon-button' title='{{ 'Close'|trans }}' aria-label='{{ 'Close'|trans }}'><i class='fas fa-xmark fa-fw' aria-hidden='true'></i></button>
