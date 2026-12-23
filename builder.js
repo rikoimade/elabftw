@@ -31,6 +31,7 @@ const mathjaxNewcmRoot = path.resolve(
 module.exports = (env, argv) => {
   const mode = argv.mode ?? 'production';
   const isDevelopment = mode === 'development';
+  const parallelWorkers = Number(process.env.WEBPACK_PARALLEL) || 2;
   return {
     entry: {
       'sidebar-bootstrap': './src/ts/sidebar-bootstrap.ts',
@@ -101,14 +102,14 @@ module.exports = (env, argv) => {
       minimize: !isDevelopment,
       minimizer: [
         // use parallel option to reduce RAM usage from parallelization during minimization
-         new MinimizerPlugin({
+        new MinimizerPlugin({
           test: /\.[cm]?js(\?.*)?$/i,
-          parallel: 4,
+          parallel: parallelWorkers,
           minify: MinimizerPlugin.terserMinify,
         }),
         new MinimizerPlugin({
           test: /\.css(\?.*)?$/i,
-          parallel: 4,
+          parallel: parallelWorkers,
           minify: MinimizerPlugin.cssnanoMinify,
           minimizerOptions: {
             preset: 'default',

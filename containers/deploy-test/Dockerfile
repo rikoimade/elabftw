@@ -23,6 +23,7 @@ ENV COREPACK_HOME=/var/cache/elabftw/corepack
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 ENV COREPACK_VERSION=0.35.0
 ENV COMPOSER_HOME=/var/cache/elabftw/composer
+ENV WEBPACK_PARALLEL=2
 
 # Install build-only tooling (discarded in final stage)
 RUN apk add --no-cache \
