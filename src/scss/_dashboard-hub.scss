@@ -5,94 +5,36 @@
  * @license AGPL-3.0
  */
 
-.team-hub-hero {
+.team-hub-overview {
   background: var(--white);
   border: 1px solid var(--firstlevel);
-  border-radius: 10px;
-  margin-bottom: 16px;
-  padding: 20px 22px;
-}
-
-.team-hub-hero-top {
-  align-items: flex-start;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  justify-content: space-between;
-}
-
-.team-hub-title-wrap {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 220px;
-}
-
-.team-hub-eyebrow {
-  align-items: center;
-  color: var(--medium);
-  display: flex;
-  flex-wrap: wrap;
-  font-size: 0.84rem;
-  gap: 8px;
-}
-
-.team-hub-org-pill {
-  background: var(--superlight);
-  border: 1px solid var(--firstlevel);
-  border-radius: 999px;
-  color: var(--mediumstrong);
-  display: inline-flex;
-  font-size: 0.78rem;
-  font-weight: 700;
-  gap: 5px;
-  padding: 2px 10px;
-}
-
-.team-hub-title {
-  color: var(--strongest);
-  font-size: 1.65rem;
-  font-weight: 900;
-  margin: 0;
-}
-
-.team-hub-actions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
 }
 
 .team-hub-description {
   color: var(--mediumstrong);
-  font-size: 0.96rem;
-  line-height: 1.55;
-  margin-top: 12px;
+  font-size: 0.9rem;
+  line-height: 1.45;
 
   p:last-child {
     margin-bottom: 0;
   }
 }
 
-.team-hub-description-empty {
-  color: var(--medium);
-  font-size: 0.9rem;
-  font-style: italic;
-  margin-top: 10px;
-}
-
 .team-hub-announcement {
-  align-items: flex-start;
+  align-items: baseline;
   background: var(--lessbrightorange);
   border: 1px solid var(--orange);
-  border-left-width: 4px;
+  border-left-width: 3px;
   border-radius: 8px;
   color: var(--strongest);
   display: flex;
-  gap: 12px;
-  margin-bottom: 16px;
-  padding: 12px 16px;
+  font-size: 0.88rem;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
 }
 
 :is(.dark-mode, .midnight) .team-hub-announcement {
@@ -103,157 +45,107 @@
 .team-hub-announcement-icon {
   color: var(--orange);
   flex: 0 0 auto;
-  font-size: 1.15rem;
-  margin-top: 2px;
+  font-size: 0.95rem;
+}
+
+.team-hub-announcement-body {
+  min-width: 0;
 }
 
 .team-hub-announcement-label {
   font-size: 0.78rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  margin-right: 6px;
   opacity: 0.85;
   text-transform: uppercase;
 }
 
 .team-hub-announcement-text {
-  font-size: 0.95rem;
-  margin-top: 2px;
+  font-size: 0.88rem;
 }
 
 .team-hub-edit-details {
-  border-top: 1px solid var(--firstlevel);
-  margin-top: 14px;
-  padding-top: 10px;
+  &.has-description {
+    border-top: 1px solid var(--firstlevel);
+    margin-top: 8px;
+    padding-top: 6px;
+  }
 
   > summary {
     color: var(--link);
     cursor: pointer;
-    font-size: 0.86rem;
-    font-weight: 700;
+    font-size: 0.8rem;
+    font-weight: 600;
     list-style: none;
   }
 }
 
 .team-hub-stats-grid {
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  margin-bottom: 16px;
+  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 10px;
 }
 
 .team-stat-card {
+  align-items: center;
   background: var(--white);
   border: 1px solid var(--firstlevel);
   border-radius: 8px;
   color: var(--mediumstrong);
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 11px;
   text-decoration: none;
-  transition: border-color 0.12s ease, transform 0.12s ease;
+  transition: border-color 0.12s ease;
 
   &:hover {
     border-color: var(--primary);
     color: var(--strongest);
     text-decoration: none;
-    transform: translateY(-1px);
   }
-}
-
-.team-stat-header {
-  align-items: center;
-  color: var(--medium);
-  display: flex;
-  font-size: 0.82rem;
-  font-weight: 700;
-  justify-content: space-between;
-  text-transform: uppercase;
 }
 
 .team-stat-icon {
   color: var(--primary);
-  font-size: 1rem;
+  flex: 0 0 auto;
+  font-size: 0.95rem;
 }
 
 .team-stat-value {
   color: var(--strongest);
-  font-size: 1.75rem;
-  font-weight: 900;
-  line-height: 1.1;
+  flex: 0 0 auto;
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.team-stat-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.team-stat-label {
+  color: var(--strongest);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .team-stat-meta {
   color: var(--medium);
-  font-size: 0.8rem;
-}
-
-.team-hub-breakdown-grid {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  margin-bottom: 18px;
-}
-
-.team-breakdown-card {
-  background: var(--white);
-  border: 1px solid var(--firstlevel);
-  border-radius: 8px;
-  padding: 14px 16px;
-
-  h3 {
-    color: var(--strongest);
-    font-size: 0.95rem;
-    font-weight: 700;
-    margin: 0 0 10px;
-  }
-}
-
-.team-breakdown-bar {
-  background: var(--superlight);
-  border-radius: 999px;
-  display: flex;
-  height: 10px;
-  margin-bottom: 10px;
+  font-size: 0.72rem;
+  line-height: 1.25;
   overflow: hidden;
-  width: 100%;
-}
-
-.team-breakdown-segment {
-  height: 100%;
-  min-width: 4px;
-}
-
-.team-breakdown-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.team-breakdown-pill {
-  align-items: center;
-  background: var(--superlight);
-  border: 1px solid var(--firstlevel);
-  border-radius: 999px;
-  color: var(--mediumstrong);
-  display: inline-flex;
-  font-size: 0.8rem;
-  gap: 6px;
-  padding: 3px 9px;
-  text-decoration: none;
-
-  &:hover {
-    border-color: var(--primary);
-    color: var(--strongest);
-    text-decoration: none;
-  }
-}
-
-.team-breakdown-dot {
-  border-radius: 50%;
-  display: inline-block;
-  height: 8px;
-  width: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .team-hub-activity-card {
@@ -261,5 +153,11 @@
   border: 1px solid var(--firstlevel);
   border-radius: 8px;
   height: 100%;
-  padding: 14px 16px;
+  padding: 10px 12px;
+}
+
+@media (max-width: 991.98px) {
+  .team-hub-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

@@ -33,4 +33,10 @@
       </li>
     {% endfor %}
   </ol>
+  {% if not App.isAnonymous() and App.Teams.teamArr.name is defined and App.Teams.teamArr.name %}
+    <span class='sidebar-topbar-team' title='{{ 'Team'|trans }}: {{ App.Teams.teamArr.name|e('html_attr') }}{% if App.Teams.teamArr.orgid %} ({{ App.Teams.teamArr.orgid|e('html_attr') }}){% endif %}'>
+      <span class='sidebar-topbar-team-dot' aria-hidden='true'></span>
+      <span class='sidebar-topbar-team-name'>{{ App.Teams.teamArr.name }}</span>
+    </span>
+  {% endif %}
 </nav>

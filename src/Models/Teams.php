@@ -14,7 +14,6 @@ namespace Elabftw\Models;
 
 use Elabftw\Enums\Action;
 use Elabftw\Enums\BinaryValue;
-use Elabftw\Enums\EntityType;
 use Elabftw\Enums\State;
 use Elabftw\Exceptions\ForbiddenException;
 use Elabftw\Exceptions\ImproperActionException;
@@ -39,7 +38,6 @@ use function array_map;
 use function array_values;
 use function implode;
 use function is_array;
-use function sprintf;
 
 /**
  * All about the teams
@@ -371,35 +369,6 @@ final class Teams extends AbstractRest
         }
 
         return $res;
-    }
-
-    /**
-     * Count active team entries grouped by status for dashboard statistics.
-     */
-    public function getStatusBreakdown(EntityType $entityType, ?int $team = null): array
-    {
-        $sql = sprintf(
-            'SELECT
-                s.id,
-                s.title,
-                s.color,
-                COUNT(e.id) AS entry_count
-            FROM %1$s AS e
-            LEFT JOIN %2$s AS s ON s.id = e.status
-            WHERE e.team = :team
-                AND e.state IN (:state_normal, :state_archived)
-            GROUP BY s.id, s.title, s.color
-            ORDER BY entry_count DESC, s.title ASC',
-            $entityType->value,
-            $entityType->toStatusTable(),
-        );
-        $req = $this->Db->prepare($sql);
-        $req->bindValue(':team', $team ?? $this->id, PDO::PARAM_INT);
-        $req->bindValue(':state_normal', State::Normal->value, PDO::PARAM_INT);
-        $req->bindValue(':state_archived', State::Archived->value, PDO::PARAM_INT);
-        $this->Db->execute($req);
-
-        return $req->fetchAll();
     }
 
     public function canWrite(): bool

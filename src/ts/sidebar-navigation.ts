@@ -369,12 +369,18 @@ export function initSidebarNavigation(userId: number, teamId: number): boolean {
   // Bind the server-rendered disclosure, preserving saved accordion state.
   function bindDisclosure(control: HTMLButtonElement, menu: HTMLElement): void {
     const utility = isUtility(control);
+    const isTeamSwitcher = control.id === 'sidebar-teams-toggle';
     if (!utility) {
-      const openByDefault = control.classList.contains('sidebar-current-group')
-        || control.id === 'sidebar-teams-toggle'
-        || (control === pinnedToggle && pins.length > 0);
-      menu.hidden = !(openGroups.get(control.id) ?? openByDefault);
-      rememberDisclosure(control.id, !menu.hidden);
+      if (isTeamSwitcher) {
+        // Keep the team switcher collapsed by default to reinforce team isolation.
+        menu.hidden = true;
+        control.setAttribute('aria-expanded', 'false');
+      } else {
+        const openByDefault = control.classList.contains('sidebar-current-group')
+          || (control === pinnedToggle && pins.length > 0);
+        menu.hidden = !(openGroups.get(control.id) ?? openByDefault);
+        rememberDisclosure(control.id, !menu.hidden);
+      }
     }
     menu.dataset.flyoutTitle = control.querySelector('.sidebar-label')?.textContent || control.title;
     let pointerType = '';
@@ -415,7 +421,7 @@ export function initSidebarNavigation(userId: number, teamId: number): boolean {
       control.setAttribute('aria-expanded', String(!menu.hidden));
       if (utility) {
         if (!menu.hidden) menu.dispatchEvent(new Event('sidebar-flyout-open'));
-      } else rememberDisclosure(control.id, !menu.hidden);
+      } else if (!isTeamSwitcher) rememberDisclosure(control.id, !menu.hidden);
     });
   }
   sidebar.querySelectorAll<HTMLButtonElement>('.sidebar-disclosure').forEach(control => {

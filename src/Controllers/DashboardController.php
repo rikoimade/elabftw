@@ -83,9 +83,7 @@ final class DashboardController extends AbstractHtmlController
             parent::getData(),
             array(
                 'bookingsArr' => $Scheduler->readAll(maskPending: false),
-                'expStatusBreakdown' => $this->app->Teams->getStatusBreakdown(EntityType::Experiments),
                 'itemsStatusArr' => $this->app->itemsStatusArr,
-                'itemStatusBreakdown' => $this->app->Teams->getStatusBreakdown(EntityType::Items),
                 'experimentsArr' => $Experiments->readLatestForDashboard($DisplayParamsExp),
                 'experimentsStatusArr' => $this->app->experimentsStatusArr,
                 'favTagsArr' => $favTagsArr,

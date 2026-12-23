@@ -18,13 +18,13 @@
     {% endfor %}
     <div class='sidebar-teams'>
       {% if activeTeams|length > 1 and App.Users.impersonatorId is null %}
-        <button type='button' id='sidebar-teams-toggle' class='sidebar-link sidebar-disclosure' aria-controls='sidebar-teams-panel' aria-expanded='true' title='{{ 'Switch team'|trans }}: {{ App.Teams.teamArr.name|e('html_attr') }}' aria-label='{{ 'Switch team'|trans }}'>
+        <button type='button' id='sidebar-teams-toggle' class='sidebar-link sidebar-disclosure sidebar-teams-current' aria-controls='sidebar-teams-panel' aria-expanded='false' title='{{ 'Switch team'|trans }}: {{ App.Teams.teamArr.name|e('html_attr') }}' aria-label='{{ 'Switch team'|trans }}'>
           <i class='fas fa-people-group fa-fw' aria-hidden='true'></i>
           <span class='sidebar-label'>{{ App.Teams.teamArr.name }}</span>
           <span class='sidebar-teams-count'>{{ activeTeams|length }}</span>
           <i class='fas fa-chevron-down fa-fw sidebar-chevron' aria-hidden='true'></i>
         </button>
-        <div class='sidebar-menu' id='sidebar-teams-panel'>
+        <div class='sidebar-menu' id='sidebar-teams-panel' hidden>
           <div id='sidebar-teams-mount' data-teams='{{ activeTeams|json_encode|e('html_attr') }}' data-can-switch='true'></div>
         </div>
       {% elseif App.Teams.teamArr.name is defined and App.Teams.teamArr.name %}
