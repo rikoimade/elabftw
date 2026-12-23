@@ -7,11 +7,14 @@
    * @package elabftw
    */
   import { onMount, tick } from 'svelte';
+  import type { MathJaxObject } from '@mathjax/src/js/components/startup.js';
   import { ApiC } from '../api';
   import { core } from '../core';
   import i18next from '../i18n';
   import { Model } from '../interfaces';
   import { notify } from '../notify';
+
+  declare const MathJax: MathJaxObject | undefined;
 
   interface ChatReference {
     uid: string;
@@ -92,12 +95,13 @@
   }
 
   interface InlineSegment {
-    kind: 'text' | 'bold' | 'italic' | 'code';
+    kind: 'text' | 'bold' | 'italic' | 'code' | 'math';
     text: string;
   }
 
   type RichBlock =
     | { kind: 'code'; text: string }
+    | { kind: 'math'; text: string }
     | { kind: 'heading'; segments: InlineSegment[] }
     | { kind: 'hr' }
     | { kind: 'list'; items: InlineSegment[][] }
@@ -561,7 +565,8 @@
 
   function parseInlineSegments(line: string): InlineSegment[] {
     const segments: InlineSegment[] = [];
-    const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
+    // Match inline code and LaTeX math spans before bold/italic so symbols like * or _ inside equations stay intact.
+    const regex = /(`[^`]+`|\$\$[^$\n]+\$\$|\\\[[^\n]+?\\\]|\\\([^\n]+?\\\)|\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)\$|\*\*[^*]+\*\*|\*[^*\n]+\*)/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -570,10 +575,17 @@
         segments.push({ kind: 'text', text: line.slice(lastIndex, match.index) });
       }
       const token = match[0];
-      if (token.startsWith('**') && token.endsWith('**')) {
-        segments.push({ kind: 'bold', text: token.slice(2, -2) });
-      } else if (token.startsWith('`') && token.endsWith('`')) {
+      if (token.startsWith('`') && token.endsWith('`')) {
         segments.push({ kind: 'code', text: token.slice(1, -1) });
+      } else if (
+        (token.startsWith('$$') && token.endsWith('$$'))
+        || (token.startsWith('\\[') && token.endsWith('\\]'))
+        || (token.startsWith('\\(') && token.endsWith('\\)'))
+        || (token.startsWith('$') && token.endsWith('$'))
+      ) {
+        segments.push({ kind: 'math', text: token });
+      } else if (token.startsWith('**') && token.endsWith('**')) {
+        segments.push({ kind: 'bold', text: token.slice(2, -2) });
       } else if (token.startsWith('*') && token.endsWith('*')) {
         segments.push({ kind: 'italic', text: token.slice(1, -1) });
       }
@@ -585,6 +597,20 @@
     }
 
     return segments.length > 0 ? segments : [{ kind: 'text', text: line }];
+  }
+
+  function isDisplayMathBlockStart(trimmed: string): boolean {
+    if (trimmed.startsWith('$$')) {
+      return trimmed === '$$'
+        || (trimmed.length > 4 && trimmed.endsWith('$$') && trimmed.indexOf('$$', 2) === trimmed.length - 2)
+        || !trimmed.slice(2).includes('$$');
+    }
+    if (trimmed.startsWith('\\[')) {
+      return trimmed === '\\['
+        || (trimmed.length > 4 && trimmed.endsWith('\\]') && trimmed.indexOf('\\]', 2) === trimmed.length - 2)
+        || !trimmed.slice(2).includes('\\]');
+    }
+    return false;
   }
 
   function parseMessageBlocks(content: string): RichBlock[] {
@@ -606,6 +632,47 @@
         if (i < lines.length) i += 1;
         blocks.push({ kind: 'code', text: codeLines.join('\n') });
         continue;
+      }
+
+      // Single-line or multi-line display math blocks ($$...$$ or \[...\])
+      if (trimmed.startsWith('$$')) {
+        if (trimmed.length > 4 && trimmed.endsWith('$$') && trimmed.indexOf('$$', 2) === trimmed.length - 2) {
+          blocks.push({ kind: 'math', text: trimmed });
+          i += 1;
+          continue;
+        }
+        if (trimmed === '$$' || !trimmed.slice(2).includes('$$')) {
+          const mathLines = [trimmed];
+          i += 1;
+          while (i < lines.length) {
+            const nextTrim = lines[i].trim();
+            mathLines.push(nextTrim);
+            i += 1;
+            if (nextTrim.endsWith('$$')) break;
+          }
+          blocks.push({ kind: 'math', text: mathLines.join('\n') });
+          continue;
+        }
+      }
+
+      if (trimmed.startsWith('\\[')) {
+        if (trimmed.length > 4 && trimmed.endsWith('\\]') && trimmed.indexOf('\\]', 2) === trimmed.length - 2) {
+          blocks.push({ kind: 'math', text: trimmed });
+          i += 1;
+          continue;
+        }
+        if (trimmed === '\\[' || !trimmed.slice(2).includes('\\]')) {
+          const mathLines = [trimmed];
+          i += 1;
+          while (i < lines.length) {
+            const nextTrim = lines[i].trim();
+            mathLines.push(nextTrim);
+            i += 1;
+            if (nextTrim.endsWith('\\]')) break;
+          }
+          blocks.push({ kind: 'math', text: mathLines.join('\n') });
+          continue;
+        }
       }
 
       if (trimmed === '') {
@@ -648,12 +715,18 @@
       const paraLines: string[] = [];
       while (
         i < lines.length
-        && lines[i].trim() !== ''
-        && !lines[i].trim().startsWith('```')
-        && !/^#{1,4}\s+/.test(lines[i].trim())
-        && !/^([-*_])\1{2,}$/.test(lines[i].trim())
-        && !/^[-*]\s+/.test(lines[i].trim())
-        && !/^\d+\.\s+/.test(lines[i].trim())
+        && (
+          paraLines.length === 0
+          || (
+            lines[i].trim() !== ''
+            && !lines[i].trim().startsWith('```')
+            && !isDisplayMathBlockStart(lines[i].trim())
+            && !/^#{1,4}\s+/.test(lines[i].trim())
+            && !/^([-*_])\1{2,}$/.test(lines[i].trim())
+            && !/^[-*]\s+/.test(lines[i].trim())
+            && !/^\d+\.\s+/.test(lines[i].trim())
+          )
+        )
       ) {
         paraLines.push(lines[i]);
         i += 1;
@@ -663,6 +736,43 @@
 
     return blocks;
   }
+
+  async function typesetChatMath(): Promise<void> {
+    if (!isOpen || showSettings || !messagesEl) return;
+    await tick();
+    if (!messagesEl) return;
+
+    const pending = Array.from(
+      messagesEl.querySelectorAll<HTMLElement>(
+        '.floating-chat-math-block:not([data-math-done]), .floating-chat-math-inline:not([data-math-done])',
+      ),
+    );
+    if (pending.length === 0) return;
+
+    const mj = (typeof MathJax !== 'undefined' ? MathJax : (window as unknown as { MathJax?: MathJaxObject }).MathJax);
+    if (!mj?.typesetPromise) return;
+
+    for (const node of pending) {
+      node.dataset.mathDone = '1';
+    }
+    try {
+      if (mj.startup?.promise) {
+        await mj.startup.promise;
+      }
+      await mj.typesetPromise(pending);
+    } catch {
+      for (const node of pending) {
+        delete node.dataset.mathDone;
+      }
+    }
+  }
+
+  $effect(() => {
+    const count = messages.length;
+    if (isOpen && !showSettings && messagesEl && count > 0) {
+      void typesetChatMath();
+    }
+  });
 
   async function copyMessage(text: string): Promise<void> {
     try {
@@ -1234,6 +1344,8 @@
                   {#each parseMessageBlocks(msg.content) as block, bi (bi)}
                     {#if block.kind === 'code'}
                       <pre class='floating-chat-codeblock'><code>{block.text}</code></pre>
+                    {:else if block.kind === 'math'}
+                      <div class='floating-chat-math-block'>{block.text}</div>
                     {:else if block.kind === 'hr'}
                       <hr class='floating-chat-hr' />
                     {:else if block.kind === 'heading'}
@@ -1245,6 +1357,8 @@
                             <em>{seg.text}</em>
                           {:else if seg.kind === 'code'}
                             <code class='floating-chat-inline-code'>{seg.text}</code>
+                          {:else if seg.kind === 'math'}
+                            <span class='floating-chat-math-inline'>{seg.text}</span>
                           {:else}
                             {seg.text}
                           {/if}
@@ -1261,6 +1375,8 @@
                                 <em>{seg.text}</em>
                               {:else if seg.kind === 'code'}
                                 <code class='floating-chat-inline-code'>{seg.text}</code>
+                              {:else if seg.kind === 'math'}
+                                <span class='floating-chat-math-inline'>{seg.text}</span>
                               {:else}
                                 {seg.text}
                               {/if}
@@ -1279,6 +1395,8 @@
                                 <em>{seg.text}</em>
                               {:else if seg.kind === 'code'}
                                 <code class='floating-chat-inline-code'>{seg.text}</code>
+                              {:else if seg.kind === 'math'}
+                                <span class='floating-chat-math-inline'>{seg.text}</span>
                               {:else}
                                 {seg.text}
                               {/if}
@@ -1295,6 +1413,8 @@
                             <em>{seg.text}</em>
                           {:else if seg.kind === 'code'}
                             <code class='floating-chat-inline-code'>{seg.text}</code>
+                          {:else if seg.kind === 'math'}
+                            <span class='floating-chat-math-inline'>{seg.text}</span>
                           {:else}
                             {seg.text}
                           {/if}

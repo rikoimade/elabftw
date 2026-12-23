@@ -787,6 +787,29 @@
   padding: 8px 10px;
 }
 
+.floating-chat-math-block {
+  margin: 6px 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+
+  /* stylelint-disable-next-line selector-type-no-unknown */
+  mjx-container {
+    margin: 0.25em 0 !important;
+  }
+}
+
+.floating-chat-math-inline {
+  display: inline;
+
+  /* stylelint-disable-next-line selector-type-no-unknown */
+  mjx-container {
+    display: inline-grid;
+    vertical-align: middle;
+  }
+}
+
 .floating-chat-refs {
   display: flex;
   flex-direction: column;
