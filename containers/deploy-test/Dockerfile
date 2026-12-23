@@ -82,6 +82,8 @@ LABEL org.opencontainers.image.title="eLabFTW (custom fork)" \
 
 RUN rm -rf /elabftw
 COPY --from=builder /elabftw /elabftw
-COPY --chmod=755 ./containers/elabimg/entrypoint/docker-entrypoint.sh /usr/sbin/docker-entrypoint.sh
+# Avoid `COPY --chmod=755` so builds still succeed on hosts without BuildKit/buildx
+COPY ./containers/elabimg/entrypoint/docker-entrypoint.sh /usr/sbin/docker-entrypoint.sh
+RUN chmod 755 /usr/sbin/docker-entrypoint.sh
 
 WORKDIR /elabftw

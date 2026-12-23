@@ -19,7 +19,7 @@ git push origin custom --tags
 
 ## 1. First-time setup on the server
 
-Prerequisites: `git`, Docker Engine, Docker Compose plugin (`docker compose version`), and your Linux user in the `docker` group.
+Prerequisites: `git`, Docker Engine, Docker Compose plugin (`docker compose version`), and your Linux user in the `docker` group. Installing the Docker Buildx plugin (`docker buildx version`) is optional but recommended so BuildKit honors `Dockerfile.dockerignore`.
 
 Clone the repository on the server and run `setup.sh`:
 
@@ -143,3 +143,11 @@ If you later put Caddy, Nginx, or Traefik in front of the server:
    GENERATE_TLS_CERT=false
    ```
 2. Point your reverse proxy to `http://127.0.0.1:3148` and run `docker compose up -d`.
+
+## 7. Troubleshooting
+
+### Build failure: `the --chmod option requires BuildKit`
+
+- **Cause:** On Linux servers where Docker Engine is installed without the `buildx` CLI plugin (e.g. Ubuntu packages with `docker-compose` but no `docker-buildx`), `docker build` falls back to the legacy builder. The legacy builder rejects BuildKit-only syntax such as `COPY --chmod=755` and ignores per-Dockerfile `.dockerignore` files (`Dockerfile.dockerignore`), sending the full repository context (~277 MB) instead of only the allowlisted build files.
+- **Fix in this repo:** `containers/deploy-test/Dockerfile` uses `COPY` followed by `RUN chmod 755 /usr/sbin/docker-entrypoint.sh` instead of `COPY --chmod=755`, so `./setup.sh` and `docker compose up -d --build` work on both BuildKit and legacy builders.
+- **Recommended host setup:** Install `docker-buildx` (e.g. `sudo apt-get install -y docker-buildx` on Ubuntu, or `docker-buildx-plugin` with Docker's official apt repo) to silence the legacy builder deprecation warning and shrink build context uploads via `Dockerfile.dockerignore`.
