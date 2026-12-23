@@ -1,18 +1,15 @@
 <footer>
   <p class='footer-left'>
-    <a title='{{ 'Connect with us on the fediverse!'|trans }}' aria-label='{{ 'Connect with us on the fediverse!'|trans }}' href='https://pouet.chapril.org/@deltablot'>⁂
-    </a>
+    {% if App.Session.has('is_auth') %}
+      <a href='/help.php' title='{{ 'Lab Guide & Features'|trans }}'><i class='fas fa-book-open fa-fw mr-1' aria-hidden='true'></i>{{ 'Lab Guide'|trans }}</a>
+    {% endif %}
 
-    <a title='{{ 'Code repository on GitHub'|trans }}' aria-label='{{ 'Code repository on GitHub'|trans }}' href='https://github.com/elabftw/elabftw'>
-      <i title='GitHub' class='fab fa-github fa-lg'></i>
-    </a>
+    {% if App.Config.configArr.support_url %}
+      <a href='{{ App.Config.configArr.support_url }}' target='_blank' rel='noopener' title='{{ 'Support'|trans }}'>{{ 'Support'|trans }}</a>
+    {% endif %}
 
-    <a title='{{ 'Join the discussion on Gitter'|trans }}' aria-label='{{ 'Join the discussion on Gitter'|trans }}' href='https://gitter.im/elabftw/elabftw'>
-      <i title='Gitter' class='fas fa-comment-dots fa-lg'></i>
-    </a>
-
-    <a title='{{ 'Submit feedback'|trans }}' aria-label='{{ 'Report bug'|trans }}' data-action='report-bug' href='#'>
-      <i title='Report bug' class='fas fa-bug fa-lg'></i>
+    <a href='https://github.com/elabftw/elabftw' target='_blank' rel='noopener' title='{{ 'Upstream eLabFTW repository'|trans }}' aria-label='{{ 'Upstream eLabFTW repository'|trans }}'>
+      <i class='fab fa-github fa-fw' aria-hidden='true'></i>
     </a>
 
     {% if App.devMode -%}
@@ -36,10 +33,12 @@
   </p>
 
   <p class='footer-right'>
-  {{ 'Powered by'|trans }}
-    <a href='https://www.elabftw.net' target='_blank' rel='noopener' class='link-like'>eLabFTW</a> {% if App.Session.has('is_auth') %}<a href="{{ App.getWhatsnewLink(constant('Elabftw\\Elabftw\\BuildInfo::VERSION_INT')) }}" target='_blank' rel='noopener' class='link-like'>{{ constant('Elabftw\\Elabftw\\BuildInfo::VERSION') }}</a>{% endif %}{% if App.demoMode %} | Demo mode{% endif %}
-    <br>
-    Made with ♥ by <a href='https://www.deltablot.com' target='_blank' rel='noopener' class='link-like'>Deltablot</a>
+    {% if App.Session.has('is_auth') %}
+      <a href='/help.php' class='link-like'>eLabFTW {{ constant('Elabftw\\Elabftw\\BuildInfo::VERSION') }}</a>{% if App.demoMode %} | Demo mode{% endif %} &middot;
+    {% endif %}
+    {{ 'Based on'|trans }} <a href='https://www.elabftw.net' target='_blank' rel='noopener' class='link-like'>eLabFTW</a>
+    {{ 'by'|trans }} <a href='https://www.deltablot.com' target='_blank' rel='noopener' class='link-like'>Deltablot</a>
+    (<a href='https://github.com/elabftw/elabftw/blob/master/LICENSE' target='_blank' rel='noopener' class='link-like'>AGPL-3.0</a>)
   </p>
 </footer>
 
