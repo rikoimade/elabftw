@@ -6573,7 +6573,7 @@ __metadata:
     svelte-loader: "npm:^3.2.4"
     svelte-preprocess: "npm:^6.0.5"
     terser: "npm:^5.51.4"
-    tinymce: "npm:^6.8.6"
+    tinymce: "npm:^8.11.1"
     tom-select: "npm:^2.7.0"
     ts-loader: "npm:^9.6.2"
     typescript: "npm:5.9.3"
@@ -13808,10 +13808,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tinymce@npm:^6.8.6":
-  version: 6.8.6
-  resolution: "tinymce@npm:6.8.6"
-  checksum: 10c0/69d48677366fa95dc7126f8474db92f2903ebc8b1f287541ac0c3a19e9fcd0eee8515278d6424a4a4c9fb7e6313de985c00dc37fcaa01ae676139634d793e2ee
+"tinymce@npm:^8.11.1":
+  version: 8.11.1
+  resolution: "tinymce@npm:8.11.1"
+  checksum: 10c0/cae572d7c0c3113dda54a5e65fd97964801c9b42b1852a892ae77ecb31607a3b4a39a55ac47f5a64f617161ef3658b03628d681cb7d8689895d5cc88c6755146
   languageName: node
   linkType: hard
 

@@ -414,11 +414,12 @@ class AutoComplete {
 }
 
 tinymce.PluginManager.add('mention', ed => {
-
-  // getParam() is deprecated, need to use ed.options.get but need to register first
-  // https://www.tiny.cloud/docs/tinymce/6/apis/tinymce.editoroptions/
+  ed.options.register('mentions', {
+    processor: 'object',
+    default: {},
+  });
   let autoComplete;
-  const autoCompleteData = ed.getParam('mentions');
+  const autoCompleteData = ed.options.get('mentions') || {};
 
   // If the delimiter is undefined set default value to ['@'].
   autoCompleteData.delimiter = (autoCompleteData.delimiter !== undefined) ? autoCompleteData.delimiter : ['@'];

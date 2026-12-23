@@ -35,7 +35,6 @@ import 'tinymce/plugins/preview';
 import 'tinymce/plugins/save';
 import 'tinymce/plugins/searchreplace';
 import 'tinymce/plugins/table';
-import 'tinymce/plugins/template';
 import 'tinymce/plugins/visualblocks';
 import 'tinymce/plugins/visualchars';
 import '../js/tinymce-langs/ca_ES.js';
@@ -102,7 +101,7 @@ function addDatetimeOnCursor(): void {
 
 function isOverCharLimit(): boolean {
   const body = tinymce.get(0).getBody();
-  const text = tinymce.trim(body.innerText || body.textContent);
+  const text = (body.innerText || body.textContent || '').trim();
   return text.length > 1000000;
 }
 
@@ -200,7 +199,7 @@ export function getEditorWatermark(): string {
 
 // options for tinymce to pass to tinymce.init()
 export function getTinymceBaseConfig(page: string): object {
-  let plugins = 'accordion advlist anchor autolink autoresize table searchreplace code fullscreen insertdatetime charmap lists save image media link pagebreak codesample template mention visualblocks visualchars emoticons preview';
+  let plugins = 'accordion advlist anchor autolink autoresize table searchreplace code fullscreen insertdatetime charmap lists save image media link pagebreak codesample mention visualblocks visualchars emoticons preview';
   let toolbar1 = 'preview | undo redo | styles fontsize bold italic underline strikethrough | alignleft aligncenter alignright alignjustify | superscript subscript | bullist numlist outdent indent | forecolor backcolor | charmap emoticons adddate | codesample | link | sort-table';
   let removedMenuItems = 'newdocument, image, anchor';
   let fileMenuItems = 'preview | print';
@@ -232,6 +231,7 @@ export function getTinymceBaseConfig(page: string): object {
 
   return {
     selector: '.mceditable',
+    license_key: 'gpl',
     // content written in sysconfig (e.g. mass email) is displayed outside of this instance: keep absolute urls
     ...(page === 'sysconfig' ? { relative_urls: false, remove_script_host: false } : {}),
     table_default_styles: {
@@ -299,18 +299,6 @@ export function getTinymceBaseConfig(page: string): object {
     images_reuse_filename: false, // if set to true the src url gets a date appended
     images_upload_credentials: true,
     images_upload_handler: imagesUploadHandler,
-    // use undocumented callback function to asynchronously get the templates
-    // see https://github.com/tinymce/tinymce/issues/5637#issuecomment-624982699
-    templates: (callback): void => {
-      // add full param to get the body
-      ApiC.getJson(`${templateEndpoint}?full=1`).then(json => {
-        const res = [];
-        json.forEach(tpl => {
-          res.push({'title': tpl.title, 'description': '', 'content': tpl.body});
-        });
-        callback(res);
-      });
-    },
     paste_data_images: Boolean(page === 'edit'),
     // use the preprocessing function on paste event to fix the bgcolor attribute from libreoffice into proper background-color style
     paste_preprocess: function(plugin, args) {
@@ -394,6 +382,10 @@ export function getTinymceBaseConfig(page: string): object {
     // keyboard shortcut to insert today's date at cursor in editor
     menu: {
       file: { title: 'File', items: fileMenuItems },
+      insert: {
+        title: 'Insert',
+        items: 'image link media codesample inserttable | charmap emoticons hr | pagebreak nonbreaking anchor | insertdatetime | insertElabTemplate',
+      },
     },
     setup: (editor: Editor): void => {
       // holds the timer setTimeout function
@@ -508,6 +500,51 @@ export function getTinymceBaseConfig(page: string): object {
           const btn = document.querySelector('[data-action="update-entity-body"][data-redirect="view"]') as HTMLButtonElement;
           // eslint-disable-next-line @typescript-eslint/no-unused-expressions
           btn ? btn.click() : editor.execCommand('mceSave');
+        },
+      });
+      // Replacement for the removed TinyMCE 6 template plugin: inserts an eLabFTW template body.
+      editor.ui.registry.addMenuItem('insertElabTemplate', {
+        text: i18next.t('insert-template', { defaultValue: 'Insert template…' }),
+        icon: 'template',
+        onAction: () => {
+          void ApiC.getJson(`${templateEndpoint}?full=1`).then((json: Array<{ id: number; title: string; body?: string }>) => {
+            if (!Array.isArray(json) || json.length === 0) {
+              return;
+            }
+            const byId = new Map<string, string>();
+            const items = json.map(tpl => {
+              const key = String(tpl.id);
+              byId.set(key, tpl.body ?? '');
+              return { text: tpl.title || `#${key}`, value: key };
+            });
+            editor.windowManager.open({
+              title: i18next.t('insert-template', { defaultValue: 'Insert template' }),
+              body: {
+                type: 'panel',
+                items: [
+                  {
+                    type: 'selectbox',
+                    name: 'templateId',
+                    label: i18next.t('template-title', { defaultValue: 'Template' }),
+                    items,
+                  },
+                ],
+              },
+              buttons: [
+                { type: 'cancel', text: i18next.t('cancel', { defaultValue: 'Cancel' }) },
+                { type: 'submit', text: i18next.t('save', { defaultValue: 'Insert' }), buttonType: 'primary' },
+              ],
+              initialData: { templateId: items[0].value },
+              onSubmit: dialogApi => {
+                const data = dialogApi.getData() as { templateId: string };
+                const content = byId.get(data.templateId) ?? '';
+                if (content !== '') {
+                  editor.insertContent(content);
+                }
+                dialogApi.close();
+              },
+            });
+          });
         },
       });
       // some shortcuts
