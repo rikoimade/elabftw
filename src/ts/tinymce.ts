@@ -240,6 +240,8 @@ export function getTinymceBaseConfig(page: string): object {
     // The table width is changed when manipulating columns, the size of other columns is maintained.
     table_column_resizing: 'resizetable',
     browser_spellcheck: true,
+    // TinyMCE 8 appends editorManager.suffix when resolving skin.css/content.css; webpack bundles without a .min.js script tag
+    suffix: '.min',
     // location of the skin directory
     skin_url: isDark ? '/assets/tinymce_skins_dark' : '/assets/tinymce_skins',
     skin: isDark ? 'oxide-dark' : 'oxide',
