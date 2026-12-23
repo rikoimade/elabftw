@@ -88,7 +88,6 @@ $customCodePaths = array(
 );
 
 $secretAllowlistPaths = array(
-    'containers/circleci/docker-compose.yml',
     'containers/elabdev/docker-compose.yml',
     'containers/elabtmp/docker-compose.yml',
     'src/Services/SecurityAuditService.php',

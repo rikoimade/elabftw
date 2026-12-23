@@ -1,0 +1,34 @@
+# Strict allowlist for containers/deploy-test/Dockerfile so Docker builds never
+# transfer .git/, vendor/, tests/, apidoc/, or local dev web/assets/ bundles.
+**
+
+# Root build/config files copied by containers/deploy-test/Dockerfile
+!VERSION
+!composer.json
+!composer.lock
+!package.json
+!yarn.lock
+!.yarnrc.yml
+!.babelrc
+!builder.js
+!node-builder.js
+!tsconfig.json
+
+# Runtime & build source trees
+!bin/**
+!var/**
+!src/**
+src/Elabftw/BuildInfo.php
+src/Services/AdvancedSearchQuery/Grammar/Parser.php
+src/node/*.bundle.js
+src/node/*.bundle.js.LICENSE.txt
+src/ts/langs/*.js
+
+# Webroot PHP entrypoints and tracked static assets (exclude local dev build output)
+!web/**
+web/test.php
+web/assets/**
+!web/assets/fonts/
+!web/assets/fonts/**
+!web/assets/images/
+!web/assets/images/**

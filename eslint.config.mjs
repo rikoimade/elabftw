@@ -63,7 +63,6 @@ export default defineConfig(
   {
     files: [
       'eslint.config.mjs',
-      'cypress.config.ts',
       '*.config.{js,mjs,cjs,ts,mts,cts}',
     ],
     languageOptions: {
